@@ -1,0 +1,300 @@
+import 'dart:async';
+
+import 'package:camera/camera.dart';
+import 'package:camera_desktop/camera_desktop.dart';
+import 'package:camera_platform_interface/camera_platform_interface.dart';
+import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter/widgets.dart';
+import 'package:sudoku_vision/sudoku_vision.dart';
+
+import 'luma.dart';
+import 'preview_frame_source.dart';
+
+/// Clockwise rotation, in degrees, that makes a camera frame upright.
+///
+/// [sensorOrientation] is the angle the sensor is mounted at and
+/// [deviceOrientation] how the device is being held. A back camera's image
+/// turns against the device; a front camera's turns with it.
+int cameraFrameRotation({
+  required int sensorOrientation,
+  required DeviceOrientation deviceOrientation,
+  required CameraLensDirection lensDirection,
+}) {
+  final device = switch (deviceOrientation) {
+    DeviceOrientation.portraitUp => 0,
+    DeviceOrientation.landscapeLeft => 90,
+    DeviceOrientation.portraitDown => 180,
+    DeviceOrientation.landscapeRight => 270,
+  };
+  final rotation = lensDirection == CameraLensDirection.front
+      ? sensorOrientation + device
+      : sensorOrientation - device;
+  return (rotation % 360 + 360) % 360;
+}
+
+/// Converts a camera frame to an upright [GrayFrame], or returns null when
+/// the pixel format is not one the app asks for.
+GrayFrame? grayFrameFromCameraImage(CameraImage image, int rotationDegrees) {
+  if (image.planes.isEmpty) return null;
+  final plane = image.planes.first;
+  switch (image.format.group) {
+    case ImageFormatGroup.yuv420:
+    case ImageFormatGroup.nv21:
+      // Both start with a full-resolution luma plane.
+      return uprightGrayFrame(
+        luma: plane.bytes,
+        width: image.width,
+        height: image.height,
+        rowStride: plane.bytesPerRow,
+        rotationDegrees: rotationDegrees,
+      );
+    case ImageFormatGroup.bgra8888:
+      return grayFrameFromBgra(
+        pixels: plane.bytes,
+        width: image.width,
+        height: image.height,
+        rowStride: plane.bytesPerRow,
+        rotationDegrees: rotationDegrees,
+      );
+    case ImageFormatGroup.jpeg:
+    case ImageFormatGroup.unknown:
+      return null;
+  }
+}
+
+/// The live camera, through the `camera` plugin: CameraX on Android and
+/// AVFoundation (via `camera_desktop`) on macOS.
+class CameraFrameSource implements PreviewFrameSource {
+  CameraFrameSource({this.resolution = ResolutionPreset.high});
+
+  /// 720p by default: enough to read a sudoku and cheap to process.
+  final ResolutionPreset resolution;
+
+  final StreamController<GrayFrame> _frames =
+      StreamController<GrayFrame>.broadcast();
+  final ValueNotifier<SourceState> _state = ValueNotifier<SourceState>(
+    const SourceState.idle(),
+  );
+  final ValueNotifier<Size?> _frameSize = ValueNotifier<Size?>(null);
+  final ValueNotifier<CameraController?> _controller =
+      ValueNotifier<CameraController?>(null);
+  final ValueNotifier<int> _cameraCount = ValueNotifier<int>(0);
+
+  List<CameraDescription> _cameras = const [];
+  CameraDescription? _selected;
+  bool _disposed = false;
+
+  /// Serialises start, stop and camera switches: the plugin does not allow
+  /// them to overlap.
+  Future<void> _queue = Future<void>.value();
+
+  @override
+  String get label => 'Camera';
+
+  @override
+  Stream<GrayFrame> get frames => _frames.stream;
+
+  @override
+  ValueListenable<SourceState> get state => _state;
+
+  @override
+  ValueListenable<Size?> get frameSize => _frameSize;
+
+  /// Number of cameras found by the last [start].
+  ValueListenable<int> get cameraCount => _cameraCount;
+
+  /// The camera in use, or null when none is open.
+  CameraDescription? get camera => _selected;
+
+  @override
+  Future<void> start() => _enqueue(_start);
+
+  @override
+  Future<void> stop() => _enqueue(() async {
+    await _close();
+    if (!_disposed) _state.value = const SourceState.idle();
+  });
+
+  /// Switches to the next camera, if the device has more than one.
+  Future<void> switchCamera() => _enqueue(() async {
+    if (_cameras.length < 2) return;
+    final current = _selected == null ? -1 : _cameras.indexOf(_selected!);
+    _selected = _cameras[(current + 1) % _cameras.length];
+    await _close();
+    await _start();
+  });
+
+  Future<void> _enqueue(Future<void> Function() action) {
+    final next = _queue.then((_) async {
+      if (_disposed) return;
+      await action();
+    });
+    _queue = next.catchError((Object _) {});
+    return next;
+  }
+
+  Future<void> _start() async {
+    if (_controller.value != null) return;
+    _state.value = const SourceState.starting();
+    CameraController? controller;
+    try {
+      _cameras = await availableCameras();
+      _cameraCount.value = _cameras.length;
+      if (_cameras.isEmpty) {
+        _selected = null;
+        _state.value = const SourceState.failed(
+          SourceError(SourceErrorKind.noCamera),
+        );
+        return;
+      }
+      final camera = _pick(_cameras, _selected);
+      _selected = camera;
+
+      final platform = CameraPlatform.instance;
+      if (platform is CameraDesktopPlugin) {
+        // Desktop frames are mirrored like a selfie by default, which would
+        // flip every digit. Full range gives luma 0..255 like a gray image.
+        platform.setCameraSettings(
+          camera,
+          const CameraDesktopSettings(
+            mirror: false,
+            yuv420Range: CameraDesktopYuvRange.full,
+          ),
+        );
+      }
+
+      controller = CameraController(
+        camera,
+        resolution,
+        enableAudio: false,
+        imageFormatGroup: ImageFormatGroup.yuv420,
+      );
+      await controller.initialize();
+      final active = controller;
+      await controller.startImageStream((image) => _onImage(active, image));
+      _controller.value = controller;
+      _state.value = const SourceState.running();
+    } on CameraException catch (error) {
+      await _discard(controller);
+      _state.value = SourceState.failed(_describe(error));
+    } on Object catch (error) {
+      await _discard(controller);
+      _state.value = SourceState.failed(
+        SourceError(SourceErrorKind.other, '$error'),
+      );
+    }
+  }
+
+  void _onImage(CameraController controller, CameraImage image) {
+    if (_disposed || !identical(controller, _controller.value)) return;
+    final value = controller.value;
+    final rotation = cameraFrameRotation(
+      sensorOrientation: controller.description.sensorOrientation,
+      deviceOrientation:
+          value.lockedCaptureOrientation ?? value.deviceOrientation,
+      lensDirection: controller.description.lensDirection,
+    );
+    final GrayFrame? frame;
+    try {
+      frame = grayFrameFromCameraImage(image, rotation);
+    } on ArgumentError {
+      return; // A malformed frame is dropped; the next one will do.
+    }
+    if (frame == null) return;
+    final size = _frameSize.value;
+    if (size == null ||
+        size.width != frame.width ||
+        size.height != frame.height) {
+      _frameSize.value = Size(frame.width.toDouble(), frame.height.toDouble());
+    }
+    if (_frames.hasListener) _frames.add(frame);
+  }
+
+  Future<void> _close() async {
+    final controller = _controller.value;
+    if (controller == null) return;
+    _controller.value = null;
+    await _discard(controller);
+  }
+
+  Future<void> _discard(CameraController? controller) async {
+    if (controller == null) return;
+    try {
+      if (controller.value.isStreamingImages) {
+        await controller.stopImageStream();
+      }
+    } on Object {
+      // Disposing below releases the camera regardless.
+    }
+    try {
+      await controller.dispose();
+    } on Object {
+      // Nothing more can be done with a camera that fails to close.
+    }
+  }
+
+  @override
+  Widget buildPreview(BuildContext context) {
+    return ValueListenableBuilder<CameraController?>(
+      valueListenable: _controller,
+      builder: (context, controller, _) {
+        if (controller == null || !controller.value.isInitialized) {
+          return const SizedBox.expand();
+        }
+        return CameraPreview(controller);
+      },
+    );
+  }
+
+  @override
+  Future<void> dispose() async {
+    if (_disposed) return;
+    await _enqueue(_close);
+    _disposed = true;
+    await _frames.close();
+    _state.dispose();
+    _frameSize.dispose();
+    _controller.dispose();
+    _cameraCount.dispose();
+  }
+}
+
+/// Keeps [preferred] when it is still attached, else takes the back camera,
+/// else the first one.
+CameraDescription _pick(
+  List<CameraDescription> cameras,
+  CameraDescription? preferred,
+) {
+  if (preferred != null) {
+    for (final camera in cameras) {
+      if (camera.name == preferred.name) return camera;
+    }
+  }
+  for (final camera in cameras) {
+    if (camera.lensDirection == CameraLensDirection.back) return camera;
+  }
+  return cameras.first;
+}
+
+const _deniedCodes = {
+  'CameraAccessDenied',
+  'CameraAccessDeniedWithoutPrompt',
+  'CameraAccessRestricted',
+  'permission_denied',
+};
+
+const _noCameraCodes = {'no_camera', 'camera_not_found'};
+
+SourceError _describe(CameraException error) {
+  final detail = error.description == null
+      ? error.code
+      : '${error.code}: ${error.description}';
+  if (_deniedCodes.contains(error.code)) {
+    return SourceError(SourceErrorKind.permissionDenied, detail);
+  }
+  if (_noCameraCodes.contains(error.code)) {
+    return SourceError(SourceErrorKind.noCamera, detail);
+  }
+  return SourceError(SourceErrorKind.other, detail);
+}
