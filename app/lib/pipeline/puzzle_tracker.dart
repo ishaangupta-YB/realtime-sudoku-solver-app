@@ -117,6 +117,15 @@ class _Accepted {
   final Uint8List givens;
   final Uint8List solution;
   final Set<int> open;
+
+  /// This puzzle with the cells [later] sees printed counted as givens.
+  _Accepted withGivensOf(_Accepted later) {
+    final merged = Uint8List.fromList(givens);
+    for (var i = 0; i < 81; i++) {
+      if (merged[i] == 0 && later.givens[i] != 0) merged[i] = solution[i];
+    }
+    return _Accepted(puzzle, merged, solution, open);
+  }
 }
 
 /// Turns per-frame readings into what may be shown.
@@ -167,9 +176,19 @@ class PuzzleTracker {
   /// they continue the order of the previous frame. The detector calls the
   /// corner nearest the frame's top-left the first one, which changes as
   /// the page turns past 45 degrees.
+  ///
+  /// Only an accepted puzzle that the frames still agree with vouches for
+  /// the previous order. Without one, or when frames keep contradicting
+  /// it, the detector's order is used again, so that a view that turned
+  /// between two frames (the device rotating) is not read sideways for
+  /// good.
   int turnsFor(List<Point2> corners, int timeMicros) {
     final pose = _pose;
     if (pose == null || timeMicros - _poseTime > config.forgetMicros) return 0;
+    if (_accepted == null ||
+        _conflictRun >= config.conflictFramesToUnlock - 1) {
+      return 0;
+    }
     var best = 0;
     var bestCost = double.infinity;
     for (var turns = 0; turns < 4; turns++) {
@@ -231,11 +250,15 @@ class PuzzleTracker {
     if (_looks.length >= config.minLooks &&
         (current == null || _looks.length >= config.window)) {
       final fresh = _attempt();
-      if (fresh != null &&
-          (current == null || !_same(fresh.solution, current.solution))) {
-        _accepted = current = fresh;
-        _conflictRun = 0;
-        _lastSupport = timeMicros;
+      if (fresh != null) {
+        if (current == null || !_same(fresh.solution, current.solution)) {
+          _accepted = current = fresh;
+          _conflictRun = 0;
+          _lastSupport = timeMicros;
+        } else {
+          // Same solution: cells filled in since are no longer drawn over.
+          _accepted = current = current.withGivensOf(fresh);
+        }
       }
     }
 
