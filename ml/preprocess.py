@@ -14,6 +14,11 @@ BOX = 20  # the glyph is scaled so its longer side is BOX, as in MNIST
 
 BACKGROUND_KERNEL = 21
 INK_PERCENT = 85  # ink is at most this share of the paper brightness
+# On a washed-out photo nothing is that dark. The darkest pixels, which are
+# grid lines and ink, then set the scale: ink is whatever lies at least this
+# share of the way from paper to them.
+DARK_PERCENTILE = 3
+INK_DEPTH_PERCENT = 28
 LINE_RUN = 47  # a straight run this long is grid line: digits are smaller
 MAX_SPAN = 60  # wider or taller than this is grid line, not a digit
 # A glyph's longer and shorter side. Not height and width: the page may lie
@@ -39,8 +44,12 @@ def flatten(warped):
     )
     flat = cv2.divide(blurred, background, scale=255)
     # Paper is most of the image, so the median is the paper level.
-    paper = int(np.partition(flat.ravel(), (flat.size - 1) // 2)[(flat.size - 1) // 2])
-    return flat, paper
+    return flat, level(flat, (flat.size - 1) // 2)
+
+
+def level(flat, rank):
+    """The gray level of the pixel `rank` places from the darkest."""
+    return int(np.partition(flat.ravel(), rank)[rank])
 
 
 def binarize(flat, paper):
@@ -49,7 +58,9 @@ def binarize(flat, paper):
     Otsu is not used: with heavy grid lines it splits lines from everything
     else.
     """
-    _, ink = cv2.threshold(flat, paper * INK_PERCENT // 100, 255, cv2.THRESH_BINARY_INV)
+    dark = level(flat, (flat.size - 1) * DARK_PERCENTILE // 100)
+    threshold = max(paper * INK_PERCENT // 100, paper - (paper - dark) * INK_DEPTH_PERCENT // 100)
+    _, ink = cv2.threshold(flat, threshold, 255, cv2.THRESH_BINARY_INV)
     return ink
 
 

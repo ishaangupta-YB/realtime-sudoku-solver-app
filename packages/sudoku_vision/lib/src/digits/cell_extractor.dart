@@ -30,6 +30,8 @@ class CellExtractor {
   static const int _box = 20;
   static const int _backgroundKernel = 21;
   static const int _inkPercent = 85;
+  static const int _darkPercentile = 3;
+  static const int _inkDepthPercent = 28;
   static const int _lineRun = 47;
   static const int _maxSpan = 60;
   // A glyph's longer and shorter side. Not height and width: the page may
@@ -74,9 +76,19 @@ class CellExtractor {
     );
     final flat = _flatten(source);
     source.dispose();
-    final paper = _paperLevel(flat);
-    final ink = _removeGridLines(_binarize(flat, paper));
-    final flatPixels = flat.data;
+    final histogram = Int32List(256);
+    final flatBytes = flat.data;
+    for (var i = 0; i < flatBytes.length; i++) {
+      histogram[flatBytes[i]]++;
+    }
+    // Paper is most of the image, so the median is the paper level.
+    final paper = _level(histogram, (flatBytes.length - 1) ~/ 2);
+    final dark = _level(
+      histogram,
+      (flatBytes.length - 1) * _darkPercentile ~/ 100,
+    );
+    final ink = _removeGridLines(_binarize(flat, paper, dark));
+    final flatPixels = flatBytes;
 
     final labelMat = cv.Mat.empty();
     final statMat = cv.Mat.empty();
@@ -238,26 +250,27 @@ class CellExtractor {
     return flat;
   }
 
-  /// Paper is most of the image, so the median is the paper level.
-  int _paperLevel(cv.Mat flat) {
-    final histogram = Int32List(256);
-    final pixels = flat.data;
-    for (var i = 0; i < pixels.length; i++) {
-      histogram[pixels[i]]++;
+  /// The gray level of the pixel [rank] places from the darkest.
+  int _level(Int32List histogram, int rank) {
+    var level = 0;
+    for (var seen = histogram[0]; seen <= rank; seen += histogram[level]) {
+      level++;
     }
-    final rank = (pixels.length - 1) ~/ 2;
-    var paper = 0;
-    for (var seen = histogram[0]; seen <= rank; seen += histogram[paper]) {
-      paper++;
-    }
-    return paper;
+    return level;
   }
 
   /// Ink mask (255 = ink) that is independent of lighting and contrast.
-  cv.Mat _binarize(cv.Mat flat, int paper) {
+  ///
+  /// Ink is at most [_inkPercent] of the paper brightness. On a washed-out
+  /// photo nothing is that dark; the darkest pixels, grid lines and ink,
+  /// then set the scale, and ink is whatever lies at least
+  /// [_inkDepthPercent] of the way from paper to them.
+  cv.Mat _binarize(cv.Mat flat, int paper, int dark) {
+    final byPaper = paper * _inkPercent ~/ 100;
+    final byDepth = paper - (paper - dark) * _inkDepthPercent ~/ 100;
     final (_, ink) = cv.threshold(
       flat,
-      (paper * _inkPercent ~/ 100).toDouble(),
+      (byDepth > byPaper ? byDepth : byPaper).toDouble(),
       255,
       cv.THRESH_BINARY_INV,
     );
