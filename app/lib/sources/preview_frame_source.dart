@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter/widgets.dart';
 
@@ -81,4 +83,17 @@ abstract class PreviewFrameSource implements FrameSource {
   /// Stops the source and releases everything. The source cannot be used
   /// afterwards.
   Future<void> dispose();
+}
+
+/// Deletes a temporary copy of a picked file, and the directory made for it
+/// if that is left empty. Failures are ignored: the copy is in a cache.
+void deleteTemporaryCopy(String path) {
+  try {
+    final file = File(path);
+    if (file.existsSync()) file.deleteSync();
+    final parent = file.parent;
+    if (parent.existsSync() && parent.listSync().isEmpty) parent.deleteSync();
+  } on FileSystemException {
+    // Nothing to do.
+  }
 }

@@ -217,6 +217,34 @@ void main() {
       }
     });
 
+    test('deletes a temporary copy when disposed', () async {
+      final directory = Directory.systemTemp.createTempSync('sudoku_ar_test');
+      addTearDown(() {
+        if (directory.existsSync()) directory.deleteSync(recursive: true);
+      });
+      Directory('${directory.path}/picked').createSync();
+      final video = File(_video).copySync('${directory.path}/picked/a.mp4');
+      final image = File(_image).copySync('${directory.path}/picked/b.jpg');
+
+      final videoSource = VideoFileFrameSource(
+        video.path,
+        deleteOnDispose: true,
+      );
+      await videoSource.start();
+      await videoSource.dispose();
+      expect(video.existsSync(), isFalse);
+      expect(image.existsSync(), isTrue);
+
+      final imageSource = StillImageFrameSource.file(
+        image.path,
+        deleteOnDispose: true,
+      );
+      await imageSource.start();
+      await imageSource.dispose();
+      expect(image.parent.existsSync(), isFalse);
+      expect(File(_video).existsSync(), isTrue);
+    });
+
     test('maps rotation metadata to a rotate code', () {
       expect(videoRotateCode(0), isNull);
       expect(videoRotateCode(90), cv.ROTATE_90_CLOCKWISE);

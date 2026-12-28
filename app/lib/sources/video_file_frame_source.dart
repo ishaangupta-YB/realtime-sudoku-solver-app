@@ -42,6 +42,7 @@ class VideoFileFrameSource implements PreviewFrameSource {
     this.loop = true,
     this.realTime = true,
     this.maxDimension = defaultMaxFrameDimension,
+    this.deleteOnDispose = false,
     VideoRotationReader? metadataRotation,
   }) : label = label ?? _baseName(path),
        _readRotation =
@@ -64,6 +65,10 @@ class VideoFileFrameSource implements PreviewFrameSource {
   final bool realTime;
 
   final int maxDimension;
+
+  /// Delete the file when the source is disposed, for a temporary copy that
+  /// nothing else refers to.
+  final bool deleteOnDispose;
 
   /// Set on Android, where the OpenCV decoder is built for an API level that
   /// cannot read the rotation tag, so the platform is asked instead.
@@ -266,6 +271,7 @@ class VideoFileFrameSource implements PreviewFrameSource {
     await _frames.close();
     _state.dispose();
     _frameSize.dispose();
+    if (deleteOnDispose) deleteTemporaryCopy(path);
   }
 }
 
