@@ -19,13 +19,14 @@ class OpenCvDigitRecognizer implements DigitRecognizer {
   bool _disposed = false;
   int _quarterTurns = 0;
 
-  /// How the last grid with digits lay in the frame: the number of
-  /// counter-clockwise quarter turns that bring it upright. Readings stay in
-  /// frame order whatever this is.
+  @override
   int get quarterTurns => _quarterTurns;
 
   @override
-  List<CellReading> recognize(Uint8List warped) {
+  List<CellReading> recognize(Uint8List warped, {int? quarterTurns}) {
+    if (quarterTurns != null && (quarterTurns < 0 || quarterTurns > 3)) {
+      throw ArgumentError.value(quarterTurns, 'quarterTurns', 'must be 0..3');
+    }
     if (_disposed) throw StateError('DigitRecognizer used after dispose');
     final cells = _extractor.extract(warped);
     // A cell with no ink is empty without asking the model.
@@ -36,10 +37,14 @@ class OpenCvDigitRecognizer implements DigitRecognizer {
     ];
     if (inked.isEmpty) return readings;
 
-    // The page may be lying sideways or upside down in the frame, so every
-    // glyph is read in all four orientations, in one batch.
+    // The page may be lying sideways or upside down in the frame, so unless
+    // the caller knows which, every glyph is read in all four orientations,
+    // in one batch.
+    final candidates = quarterTurns == null
+        ? const [0, 1, 2, 3]
+        : [quarterTurns];
     final images = cv.VecMat.fromList([
-      for (var turns = 0; turns < 4; turns++)
+      for (final turns in candidates)
         for (final cell in inked)
           cv.Mat.fromList(
             cellInputSize,
@@ -54,15 +59,16 @@ class OpenCvDigitRecognizer implements DigitRecognizer {
     final bytes = output.data;
     final logits = bytes.buffer.asFloat32List(
       bytes.offsetInBytes,
-      4 * inked.length * _classes,
+      candidates.length * inked.length * _classes,
     );
     // The orientation the model is surest about wins for the whole grid.
     var best = <CellReading>[];
     var bestScore = double.negativeInfinity;
-    for (var turns = 0; turns < 4; turns++) {
+    for (var k = 0; k < candidates.length; k++) {
+      final turns = candidates[k];
       final turned = [
         for (var i = 0; i < inked.length; i++)
-          _reading(logits, (turns * inked.length + i) * _classes),
+          _reading(logits, (k * inked.length + i) * _classes),
       ];
       var score = 0.0;
       for (final reading in turned) {
