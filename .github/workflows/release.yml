@@ -25,7 +25,13 @@ jobs:
         working-directory: app
         run: |
           flutter pub get
-          flutter build macos --release
+          # The OpenCV source download sometimes answers 429; try again
+          # before failing.
+          for attempt in 1 2 3; do
+            flutter build macos --release && break
+            test "$attempt" = 3 && exit 1
+            sleep 60
+          done
       - name: Check the bundle
         working-directory: app/build/macos/Build/Products/Release
         run: |
@@ -92,7 +98,8 @@ jobs:
         working-directory: app
         run: |
           flutter pub get
-          # Maven Central sometimes answers 429; try again before failing.
+          # Maven Central and the OpenCV source download sometimes answer
+          # 429; try again before failing.
           for attempt in 1 2 3; do
             flutter build apk --release --target-platform android-arm64 && break
             test "$attempt" = 3 && exit 1
