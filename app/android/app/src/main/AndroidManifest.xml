@@ -5,6 +5,7 @@
          never does. -->
     <uses-permission android:name="android.permission.RECORD_AUDIO" tools:node="remove" />
     <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" tools:node="remove" />
+    <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" tools:node="remove" />
     <!-- Video files and still images work without a camera. -->
     <uses-feature android:name="android.hardware.camera.any" android:required="false" />
     <application
