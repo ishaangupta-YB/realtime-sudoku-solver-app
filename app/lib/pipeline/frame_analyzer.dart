@@ -3,6 +3,9 @@ import 'dart:typed_data';
 
 import 'package:opencv_dart/opencv_dart.dart' as cv;
 import 'package:sudoku_vision/sudoku_vision.dart';
+// The page orientation is not on the frozen DigitRecognizer contract.
+// ignore: implementation_imports
+import 'package:sudoku_vision/src/digits/opencv_digit_recognizer.dart';
 
 /// What one frame says about the grid in it.
 class FrameReading {
@@ -10,6 +13,7 @@ class FrameReading {
     required this.corners,
     required this.digits,
     required this.confidences,
+    this.quarterTurns = 0,
   });
 
   /// Outer grid corners in frame pixels, ordered so that the first is the
@@ -21,6 +25,39 @@ class FrameReading {
 
   /// Confidence of each entry of [digits], 0..1.
   final Float32List confidences;
+
+  /// What the recognizer says about the order above: the number of
+  /// counter-clockwise quarter turns that would bring the page upright.
+  /// 0 when [corners] and [digits] are already in the order of the page.
+  final int quarterTurns;
+
+  /// The same reading with corners and cells renumbered as if the grid had
+  /// been turned counter-clockwise by [turns] quarter turns.
+  FrameReading turned(int turns) {
+    var c = corners;
+    var d = digits;
+    var f = confidences;
+    for (var k = turns & 3; k > 0; k--) {
+      c = [for (var i = 0; i < 4; i++) c[(i + 1) & 3]];
+      final nd = Uint8List(81);
+      final nf = Float32List(81);
+      for (var row = 0; row < 9; row++) {
+        for (var col = 0; col < 9; col++) {
+          final from = col * 9 + (8 - row);
+          nd[row * 9 + col] = d[from];
+          nf[row * 9 + col] = f[from];
+        }
+      }
+      d = nd;
+      f = nf;
+    }
+    return FrameReading(
+      corners: c,
+      digits: d,
+      confidences: f,
+      quarterTurns: (quarterTurns - turns) & 3,
+    );
+  }
 }
 
 /// Largest shift of a corner between two looks at the same grid, as a
@@ -48,9 +85,11 @@ class FrameAnalyzer {
 
   /// Returns null when the frame shows no grid.
   ///
-  /// [look] selects the corner shift: 0 for none. [quarterTurns] says how
-  /// many quarter turns clockwise the printed puzzle is rotated in the
-  /// frame, so that the cells are read upright.
+  /// [look] selects the corner shift: 0 for none. [quarterTurns] is the
+  /// orientation the page is expected to have: the number of
+  /// counter-clockwise quarter turns that bring it upright. The reading is
+  /// made in that order, and [FrameReading.quarterTurns] says how far the
+  /// recognizer thinks it is off.
   FrameReading? analyze(GrayFrame frame, {int look = 0, int quarterTurns = 0}) {
     final detection = _detector.detect(frame);
     if (detection == null) return null;
@@ -74,6 +113,10 @@ class FrameAnalyzer {
         ? detection.warped
         : _warp(frame, _shifted(corners, look));
     final cells = _recognizer.recognize(warped);
+    final recognizer = _recognizer;
+    final residual = recognizer is OpenCvDigitRecognizer
+        ? recognizer.quarterTurns
+        : 0;
     final digits = Uint8List(81);
     final confidences = Float32List(81);
     for (var i = 0; i < 81; i++) {
@@ -84,6 +127,7 @@ class FrameAnalyzer {
       corners: corners,
       digits: digits,
       confidences: confidences,
+      quarterTurns: residual,
     );
   }
 
