@@ -17,7 +17,14 @@ app=com.ishaangupta.sudoku_ar
 tmp=code_cache
 as() { adb -s "$device" shell run-as "$app" "$@"; }
 
-flutter build apk --debug --target integration_test/app_test.dart
+# Only the device's ABI is built: x86_64 does not build on Apple silicon.
+case "$(adb -s "$device" shell getprop ro.product.cpu.abi | tr -d '\r')" in
+  x86_64) platform=android-x64 ;;
+  arm64-v8a) platform=android-arm64 ;;
+  *) echo 'Unsupported device ABI' >&2; exit 1 ;;
+esac
+flutter build apk --debug --target-platform "$platform" \
+  --target integration_test/app_test.dart
 adb -s "$device" install -r build/app/outputs/flutter-apk/app-debug.apk
 adb -s "$device" shell pm grant "$app" android.permission.CAMERA
 adb -s "$device" shell am force-stop "$app"
