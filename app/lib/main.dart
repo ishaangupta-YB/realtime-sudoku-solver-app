@@ -1,6 +1,8 @@
 import 'package:material_ui/material_ui.dart';
 
+import 'pipeline/sudoku_pipeline.dart';
 import 'ui/scanner_screen.dart';
+import 'ui/solution_overlay.dart';
 import 'ui/source_library.dart';
 import 'ui/theme.dart';
 
@@ -14,6 +16,7 @@ class SudokuArApp extends StatefulWidget {
     this.initialThemeMode = ThemeMode.system,
     this.overlayBuilder,
     this.onSourceChanged,
+    this.createPipeline = SudokuPipeline.new,
   });
 
   final SourceLibrary library;
@@ -26,15 +29,35 @@ class SudokuArApp extends StatefulWidget {
   /// See [ScannerScreen.onSourceChanged].
   final SourceChangedCallback? onSourceChanged;
 
+  /// Makes the recognition pipeline, which drives the overlay unless
+  /// [overlayBuilder] or [onSourceChanged] replaces it. Null for none.
+  final SudokuPipeline Function()? createPipeline;
+
   @override
   State<SudokuArApp> createState() => _SudokuArAppState();
 }
 
 class _SudokuArAppState extends State<SudokuArApp> {
   late ThemeMode _themeMode = widget.initialThemeMode;
+  SudokuPipeline? _pipeline;
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.overlayBuilder == null && widget.onSourceChanged == null) {
+      _pipeline = widget.createPipeline?.call();
+    }
+  }
+
+  @override
+  void dispose() {
+    _pipeline?.dispose();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
+    final pipeline = _pipeline;
     return MaterialApp(
       title: 'Sudoku AR',
       debugShowCheckedModeBanner: false,
@@ -46,8 +69,12 @@ class _SudokuArAppState extends State<SudokuArApp> {
         initialSource: widget.initialSource,
         themeMode: _themeMode,
         onThemeModeChanged: (mode) => setState(() => _themeMode = mode),
-        overlayBuilder: widget.overlayBuilder,
-        onSourceChanged: widget.onSourceChanged,
+        overlayBuilder: pipeline == null
+            ? widget.overlayBuilder
+            : (context, source) => ScannerOverlay(pipeline: pipeline),
+        onSourceChanged: pipeline == null
+            ? widget.onSourceChanged
+            : pipeline.attach,
       ),
     );
   }
