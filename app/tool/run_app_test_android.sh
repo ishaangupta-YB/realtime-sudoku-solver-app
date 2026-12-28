@@ -33,11 +33,11 @@ as mkdir -p "$tmp/sudoku_ar_fixtures"
 tar -C ../fixtures/images -cf - . |
   adb -s "$device" exec-in run-as "$app" tar -C "$tmp/sudoku_ar_fixtures" -xf -
 
-adb -s "$device" logcat -c
+since=$(adb -s "$device" shell date "'+%m-%d %H:%M:%S.000'" | tr -d '\r')
 adb -s "$device" shell am start -n "$app/.MainActivity" >/dev/null
 url=
 for _ in $(seq 60); do
-  url=$(adb -s "$device" logcat -d |
+  url=$(adb -s "$device" logcat -d -T "$since" |
     sed -n 's/.*Dart VM service is listening on \(http[^ ]*\).*/\1/p' |
     tail -1 | tr -d '\r')
   [ -n "$url" ] && break
