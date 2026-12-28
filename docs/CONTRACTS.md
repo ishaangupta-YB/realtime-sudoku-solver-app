@@ -20,6 +20,15 @@ explains intent.
   frame is cheap, a wrong grid is not.
 - `DigitRecognizer(modelBytes).recognize(warped) -> List<CellReading>`: 81
   readings, row-major; digit 0 = empty; confidence 0..1.
+- Added in Phase 3A (additive; existing calls are unchanged):
+  `recognize(warped, {int? quarterTurns})` and the getter
+  `DigitRecognizer.quarterTurns`. The page may lie sideways or upside down in
+  `warped`. Without the argument the recognizer reads all four orientations,
+  keeps the best and reports it in the getter as the number of
+  counter-clockwise quarter turns, 0..3, that bring the page upright. With the
+  argument it reads that orientation only (about a quarter of the network
+  time) and the getter returns the argument. Readings are in image order
+  either way. A value outside 0..3 throws `ArgumentError`.
 - Both classes are created and used inside one isolate and must be disposed.
   Replace the throwing factory with one that returns your implementation.
 
