@@ -36,7 +36,10 @@ jobs:
           codesign -d --entitlements - --xml "$app" > entitlements.xml
           grep -q com.apple.security.app-sandbox entitlements.xml
           grep -q com.apple.security.device.camera entitlements.xml
-          ! grep -q get-task-allow entitlements.xml
+          if grep -q get-task-allow entitlements.xml; then
+            echo "get-task-allow is set in a release build" >&2
+            exit 1
+          fi
           ditto -c -k --sequesterRsrc --keepParent "$app" "$GITHUB_WORKSPACE/SudokuAR-macos.zip"
       - uses: actions/upload-artifact@v4
         with:
