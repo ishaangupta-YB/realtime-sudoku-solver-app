@@ -41,7 +41,7 @@ class DeviceSourceLibrary implements SourceLibrary {
 
   // On Android `file_selector` reads the whole file into memory, which a
   // long video does not survive; `image_picker` copies it to the cache
-  // directory instead.
+  // directory instead, and the source deletes that copy when disposed.
   @override
   Future<PreviewFrameSource?> open(SourceKind kind) async {
     switch (kind) {
@@ -52,13 +52,21 @@ class DeviceSourceLibrary implements SourceLibrary {
             ? await ImagePicker().pickVideo(source: ImageSource.gallery)
             : await openFile(acceptedTypeGroups: const [_videos]);
         if (file == null) return null;
-        return VideoFileFrameSource(file.path, label: file.name);
+        return VideoFileFrameSource(
+          file.path,
+          label: file.name,
+          deleteOnDispose: Platform.isAndroid,
+        );
       case SourceKind.image:
         final file = Platform.isAndroid
             ? await ImagePicker().pickImage(source: ImageSource.gallery)
             : await openFile(acceptedTypeGroups: const [_images]);
         if (file == null) return null;
-        return StillImageFrameSource.file(file.path, label: file.name);
+        return StillImageFrameSource.file(
+          file.path,
+          label: file.name,
+          deleteOnDispose: Platform.isAndroid,
+        );
       case SourceKind.sampleImage:
         final data = await rootBundle.load(sampleImageAsset);
         return StillImageFrameSource.bytes(

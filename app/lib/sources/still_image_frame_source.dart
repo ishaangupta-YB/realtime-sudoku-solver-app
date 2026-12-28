@@ -18,6 +18,7 @@ class StillImageFrameSource implements PreviewFrameSource {
     String? label,
     this.interval = const Duration(milliseconds: 100),
     this.maxDimension = defaultMaxFrameDimension,
+    this.deleteOnDispose = false,
   }) : _path = path,
        _bytes = null,
        label = label ?? _baseName(path);
@@ -29,7 +30,8 @@ class StillImageFrameSource implements PreviewFrameSource {
     this.interval = const Duration(milliseconds: 100),
     this.maxDimension = defaultMaxFrameDimension,
   }) : _path = null,
-       _bytes = bytes;
+       _bytes = bytes,
+       deleteOnDispose = false;
 
   final String? _path;
   final Uint8List? _bytes;
@@ -41,6 +43,10 @@ class StillImageFrameSource implements PreviewFrameSource {
   final Duration interval;
 
   final int maxDimension;
+
+  /// Delete the file when the source is disposed, for a temporary copy that
+  /// nothing else refers to.
+  final bool deleteOnDispose;
 
   final StreamController<GrayFrame> _frames =
       StreamController<GrayFrame>.broadcast();
@@ -130,6 +136,8 @@ class StillImageFrameSource implements PreviewFrameSource {
     await _frames.close();
     _state.dispose();
     _frameSize.dispose();
+    final path = _path;
+    if (deleteOnDispose && path != null) deleteTemporaryCopy(path);
   }
 }
 
