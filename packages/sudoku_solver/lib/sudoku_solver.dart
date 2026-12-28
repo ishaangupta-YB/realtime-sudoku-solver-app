@@ -3,6 +3,9 @@ library;
 
 import 'dart:typed_data';
 
+import 'src/solver.dart';
+import 'src/verifier.dart';
+
 enum SolveStatus {
   /// Exactly one solution exists; [SolveResult.solution] is set.
   solved,
@@ -31,11 +34,27 @@ class SolveResult {
 ///
 /// Must be synchronous, allocation-light and safe to call from any isolate.
 SolveResult solveSudoku(Uint8List cells) {
-  throw UnimplementedError('Phase 1A');
+  final search = _search;
+  switch (search.run(cells)) {
+    case SearchOutcome.invalid:
+      return const SolveResult(SolveStatus.invalidPuzzle);
+    case SearchOutcome.none:
+      return const SolveResult(SolveStatus.noSolution);
+    case SearchOutcome.multiple:
+      return const SolveResult(SolveStatus.multipleSolutions);
+    case SearchOutcome.unique:
+      return SolveResult(
+        SolveStatus.solved,
+        Uint8List.fromList(search.solution),
+      );
+  }
 }
+
+/// Scratch buffers, one set per isolate. Safe because solving is synchronous.
+final Search _search = Search();
 
 /// True when [solution] is a complete, rule-abiding grid that keeps every
 /// non-zero cell of [puzzle]. Independent of the solving code path.
 bool verifySolution(Uint8List puzzle, Uint8List solution) {
-  throw UnimplementedError('Phase 1A');
+  return verify(puzzle, solution);
 }
