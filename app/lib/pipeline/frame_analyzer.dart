@@ -3,9 +3,6 @@ import 'dart:typed_data';
 
 import 'package:opencv_dart/opencv_dart.dart' as cv;
 import 'package:sudoku_vision/sudoku_vision.dart';
-// The page orientation is not on the frozen DigitRecognizer contract.
-// ignore: implementation_imports
-import 'package:sudoku_vision/src/digits/opencv_digit_recognizer.dart';
 
 /// What one frame says about the grid in it.
 class FrameReading {
@@ -14,6 +11,7 @@ class FrameReading {
     required this.digits,
     required this.confidences,
     this.quarterTurns = 0,
+    this.orientationChecked = true,
   });
 
   /// Outer grid corners in frame pixels, ordered so that the first is the
@@ -30,6 +28,10 @@ class FrameReading {
   /// counter-clockwise quarter turns that would bring the page upright.
   /// 0 when [corners] and [digits] are already in the order of the page.
   final int quarterTurns;
+
+  /// False when the recognizer was told the orientation instead of asked,
+  /// so that [quarterTurns] is 0 by assumption, not by observation.
+  final bool orientationChecked;
 
   /// The same reading with corners and cells renumbered as if the grid had
   /// been turned counter-clockwise by [turns] quarter turns.
@@ -56,6 +58,7 @@ class FrameReading {
       digits: d,
       confidences: f,
       quarterTurns: (quarterTurns - turns) & 3,
+      orientationChecked: orientationChecked,
     );
   }
 }
@@ -89,11 +92,23 @@ class FrameAnalyzer {
   /// orientation the page is expected to have: the number of
   /// counter-clockwise quarter turns that bring it upright. The reading is
   /// made in that order, and [FrameReading.quarterTurns] says how far the
-  /// recognizer thinks it is off.
-  FrameReading? analyze(GrayFrame frame, {int look = 0, int quarterTurns = 0}) {
+  /// recognizer thinks it is off. With [trustOrientation] the recognizer is
+  /// not asked: it reads the digits in that order only, which is faster.
+  FrameReading? analyze(
+    GrayFrame frame, {
+    int look = 0,
+    int quarterTurns = 0,
+    bool trustOrientation = false,
+  }) {
     final detection = _detector.detect(frame);
     if (detection == null) return null;
-    return read(frame, detection, look: look, quarterTurns: quarterTurns);
+    return read(
+      frame,
+      detection,
+      look: look,
+      quarterTurns: quarterTurns,
+      trustOrientation: trustOrientation,
+    );
   }
 
   GridDetection? detect(GrayFrame frame) => _detector.detect(frame);
@@ -104,6 +119,7 @@ class FrameAnalyzer {
     GridDetection detection, {
     int look = 0,
     int quarterTurns = 0,
+    bool trustOrientation = false,
   }) {
     final turns = quarterTurns & 3;
     final corners = [
@@ -112,11 +128,13 @@ class FrameAnalyzer {
     final warped = look == 0 && turns == 0
         ? detection.warped
         : _warp(frame, _shifted(corners, look));
-    final cells = _recognizer.recognize(warped);
-    final recognizer = _recognizer;
-    final residual = recognizer is OpenCvDigitRecognizer
-        ? recognizer.quarterTurns
-        : 0;
+    // The grid was warped in the expected order, so a trusted orientation
+    // is "upright" to the recognizer.
+    final cells = _recognizer.recognize(
+      warped,
+      quarterTurns: trustOrientation ? 0 : null,
+    );
+    final residual = trustOrientation ? 0 : _recognizer.quarterTurns;
     final digits = Uint8List(81);
     final confidences = Float32List(81);
     for (var i = 0; i < 81; i++) {
@@ -128,6 +146,7 @@ class FrameAnalyzer {
       digits: digits,
       confidences: confidences,
       quarterTurns: residual,
+      orientationChecked: !trustOrientation,
     );
   }
 
