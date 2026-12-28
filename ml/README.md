@@ -2,4 +2,30 @@
 
 Trains the digit classifier (Phase 1C) and exports it to
 `packages/sudoku_vision/assets/digits.onnx`. See docs/CONTRACTS.md for the
-model input and output.
+model input and output, and docs/handoff/1C.md for measured results.
+
+```sh
+cd ml
+python3.12 -m venv .venv && .venv/bin/pip install -r requirements.txt
+.venv/bin/python fetch_data.py        # fonts and MNIST into data/ (ignored)
+.venv/bin/python make_dataset.py      # synthetic photos -> cell crops
+.venv/bin/python train.py             # runs/digits.pt (ignored)
+.venv/bin/python export.py            # digits.onnx, checked in OpenCV DNN
+.venv/bin/python evaluate.py          # held-out accuracy and timing
+.venv/bin/python make_test_grids.py   # fixtures for the Dart tests
+```
+
+| File | Purpose |
+| --- | --- |
+| `preprocess.py` | Reference cell extraction. `cell_extractor.dart` is its port and is tested byte for byte against it. |
+| `synth.py` | Renders a sudoku page and simulates photographing it. |
+| `fonts_manifest.txt` | Fonts used, split into `train` and `heldout`. |
+
+## Third-party data
+
+Nothing downloaded is committed. `fetch_data.py` pins the sources:
+
+- Fonts: github.com/google/fonts at the commit in `fetch_data.py`. Paths under
+  `ofl/` are SIL Open Font License 1.1, under `apache/` Apache License 2.0.
+- Handwriting: MNIST (Yann LeCun, Corinna Cortes, Christopher Burges),
+  Creative Commons Attribution-Share Alike 3.0.
