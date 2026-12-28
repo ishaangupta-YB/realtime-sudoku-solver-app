@@ -177,10 +177,16 @@ def photograph(rng, canvas, corners):
     pad = scale * corners[0, 0] * 0.9
     quad = (quad - quad.min(axis=0) + pad).astype(np.float32)
     width, height = (int(v) for v in np.ceil(quad.max(axis=0) + pad))
-    to_camera = cv2.getPerspectiveTransform(corners, quad)
     border = float(np.median(canvas))
-    interpolation = cv2.INTER_AREA if scale < 0.7 else cv2.INTER_LINEAR
-    photo = cv2.warpPerspective(canvas, to_camera, (width, height), flags=interpolation, borderValue=border).astype(np.float32)
+    if scale < 0.7:
+        # warpPerspective has no area interpolation, so shrink first: a
+        # camera pixel collects the light of everything it covers.
+        full = canvas.shape[1], canvas.shape[0]
+        small = max(1, round(full[0] * scale)), max(1, round(full[1] * scale))
+        canvas = cv2.resize(canvas, small, interpolation=cv2.INTER_AREA)
+        corners = corners * np.float32([small[0] / full[0], small[1] / full[1]])
+    to_camera = cv2.getPerspectiveTransform(corners, quad)
+    photo = cv2.warpPerspective(canvas, to_camera, (width, height), flags=cv2.INTER_LINEAR, borderValue=border).astype(np.float32)
 
     ys, xs = np.mgrid[0:height, 0:width].astype(np.float32)
     if rng.random() < 0.5:  # page curl
