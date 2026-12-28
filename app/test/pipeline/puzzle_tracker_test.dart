@@ -225,9 +225,9 @@ void main() {
   test('a view read sideways goes back to the detector\'s corner order', () {
     final t = PuzzleTracker();
     final renumbered = [_square[3], _square[0], _square[1], _square[2]];
-    // Nothing accepted yet: nothing vouches for the previous order.
+    expect(t.turnsFor(_square, 0), 0);
     t.update(_reading(a), 0);
-    expect(t.turnsFor(renumbered, _frame), 0);
+    expect(t.turnsFor(renumbered, _frame), 1);
     for (var i = 1; i < 6; i++) {
       t.update(_reading(a), i * _frame);
     }
@@ -244,6 +244,22 @@ void main() {
     expect(t.turnsFor(renumbered, 8 * _frame), 0);
     // Read upright again, the puzzle is back at once.
     _expectShowsSolutionOf(t.update(_reading(a), 8 * _frame), a);
+  });
+
+  test('an order that solves nothing for seconds is given up', () {
+    final t = PuzzleTracker();
+    final renumbered = [_square[3], _square[0], _square[1], _square[2]];
+    final unreadable = Uint8List(81);
+    expect(t.turnsFor(_square, 0), 0);
+    t.update(_reading(unreadable), 0);
+    var time = _frame;
+    for (; time <= 3000000; time += _frame) {
+      expect(t.turnsFor(renumbered, time), 1);
+      t.update(_reading(unreadable), time);
+    }
+    expect(t.turnsFor(renumbered, time), 0);
+    // The detector's order gets the same time to prove itself.
+    expect(t.turnsFor(renumbered, time + _frame), 1);
   });
 
   test('cells filled in after the puzzle was solved are not drawn over', () {
