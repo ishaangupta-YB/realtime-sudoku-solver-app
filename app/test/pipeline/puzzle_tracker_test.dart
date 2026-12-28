@@ -30,14 +30,13 @@ FrameReading _reading(
   Uint8List digits, {
   List<Point2> corners = _square,
   Map<int, int> misread = const {},
+  Map<int, double> unsure = const {},
 }) {
   final d = Uint8List.fromList(digits);
   misread.forEach((cell, value) => d[cell] = value);
-  return FrameReading(
-    corners: corners,
-    digits: d,
-    confidences: Float32List(81)..fillRange(0, 81, 0.99),
-  );
+  final confidences = Float32List(81)..fillRange(0, 81, 0.99);
+  unsure.forEach((cell, value) => confidences[cell] = value);
+  return FrameReading(corners: corners, digits: d, confidences: confidences);
 }
 
 void _expectShowsSolutionOf(ScanSnapshot s, Uint8List puzzle) {
@@ -79,9 +78,9 @@ void main() {
     _expectShowsSolutionOf(s, a);
   });
 
-  test('a cell the looks split on is settled by the solver or not at all', () {
+  test('a cell the looks split on is left to the solver', () {
     // Cell 0 is read as its true 5 half the time and as 3 the other half.
-    // Only 5 gives a puzzle with a solution, so it is taken.
+    // Neither is used; the rest of the puzzle still has one solution.
     final t = PuzzleTracker();
     late ScanSnapshot s;
     for (var i = 0; i < 8; i++) {
@@ -92,6 +91,44 @@ void main() {
     }
     _expectShowsSolutionOf(s, a);
     expect(s.givens![0], 5);
+  });
+
+  test('a digit the looks agree on without being sure is not used', () {
+    // The same misread in every look, giving another puzzle that has
+    // exactly one solution: only its low confidence gives it away.
+    late int cell, value;
+    search:
+    for (cell = 0; cell < 81; cell++) {
+      if (a[cell] == 0) continue;
+      for (value = 1; value <= 9; value++) {
+        if (value == a[cell]) continue;
+        final other = Uint8List.fromList(a)..[cell] = value;
+        if (solveSudoku(other).status == SolveStatus.solved) break search;
+      }
+    }
+    expect(cell, lessThan(81), reason: 'no such misread for this puzzle');
+    final right = solveSudoku(a).solution!;
+
+    final sure = PuzzleTracker(), unsure = PuzzleTracker();
+    for (var i = 0; i < 30; i++) {
+      // Read surely, the wrong puzzle cannot be told from a right one.
+      final fooled = sure.update(
+        _reading(a, misread: {cell: value}),
+        i * _frame,
+      );
+      if (i >= 5) {
+        expect(fooled.phase, ScanPhase.solved);
+        expect(fooled.solution, isNot(right));
+      }
+      final s = unsure.update(
+        _reading(a, misread: {cell: value}, unsure: {cell: 0.6}),
+        i * _frame,
+      );
+      if (s.phase == ScanPhase.solved) {
+        expect(s.solution, right);
+        expect(s.displayedDigits[cell], 0, reason: 'drawn over print');
+      }
+    }
   });
 
   test('a puzzle without a unique solution is never shown', () {
@@ -222,44 +259,53 @@ void main() {
     expect(t.turnsFor(_square, 6 * _frame), 0);
   });
 
-  test('a view read sideways goes back to the detector\'s corner order', () {
-    final t = PuzzleTracker();
-    final renumbered = [_square[3], _square[0], _square[1], _square[2]];
-    expect(t.turnsFor(_square, 0), 0);
-    t.update(_reading(a), 0);
-    expect(t.turnsFor(renumbered, _frame), 1);
-    for (var i = 1; i < 6; i++) {
-      t.update(_reading(a), i * _frame);
+  test('turning a reading renumbers corners and cells together', () {
+    final upright = _reading(a);
+    final sideways = upright.turned(3);
+    expect(sideways.quarterTurns, 1);
+    expect(sideways.corners.first, _square[3]);
+    // The top row of the page runs down the frame's last column.
+    for (var k = 0; k < 9; k++) {
+      expect(sideways.digits[k * 9 + 8], a[k]);
     }
-    expect(t.turnsFor(renumbered, 6 * _frame), 1);
-    // The frames turn under the tracker: the old order reads the grid
-    // sideways. One such frame may be a misread; two are not.
-    final sideways = Uint8List.fromList([
-      for (var r = 0; r < 9; r++)
-        for (var c = 0; c < 9; c++) a[(8 - c) * 9 + r],
-    ]);
-    t.update(_reading(sideways), 6 * _frame);
-    expect(t.turnsFor(renumbered, 7 * _frame), 1);
-    t.update(_reading(sideways), 7 * _frame);
-    expect(t.turnsFor(renumbered, 8 * _frame), 0);
-    // Read upright again, the puzzle is back at once.
-    _expectShowsSolutionOf(t.update(_reading(a), 8 * _frame), a);
+    final back = sideways.turned(1);
+    expect(back.quarterTurns, 0);
+    expect(back.digits, a);
+    expect(back.corners, _square);
   });
 
-  test('an order that solves nothing for seconds is given up', () {
+  test('the first look puts the puzzle the way the recognizer sees it', () {
     final t = PuzzleTracker();
-    final renumbered = [_square[3], _square[0], _square[1], _square[2]];
-    final unreadable = Uint8List(81);
-    expect(t.turnsFor(_square, 0), 0);
-    t.update(_reading(unreadable), 0);
-    var time = _frame;
-    for (; time <= 3000000; time += _frame) {
-      expect(t.turnsFor(renumbered, time), 1);
-      t.update(_reading(unreadable), time);
+    // The page lies sideways in the frame.
+    final sideways = _reading(a).turned(3);
+    var s = t.update(sideways, 0);
+    expect(s.corners, _square);
+    // From then on the frames are read in the order of the page.
+    expect(t.turnsFor(sideways.corners, _frame), 1);
+    for (var i = 1; i < 6; i++) {
+      s = t.update(_reading(a), i * _frame);
     }
-    expect(t.turnsFor(renumbered, time), 0);
-    // The detector's order gets the same time to prove itself.
-    expect(t.turnsFor(renumbered, time + _frame), 1);
+    _expectShowsSolutionOf(s, a);
+    expect(s.corners!.first.x, closeTo(_square.first.x, 1e-6));
+    expect(s.corners!.first.y, closeTo(_square.first.y, 1e-6));
+  });
+
+  test('the order changes only when the recognizer insists', () {
+    final t = PuzzleTracker();
+    for (var i = 0; i < 6; i++) {
+      t.update(_reading(a), i * _frame);
+    }
+    final sideways = _reading(a).turned(3);
+    // One frame judged to be turned is a misread like any other.
+    var s = t.update(sideways, 6 * _frame);
+    expect(s.corners, sideways.corners);
+    _expectShowsSolutionOf(t.update(_reading(a), 7 * _frame), a);
+    // Three in a row, turned the same way: the page did turn.
+    t.update(sideways, 8 * _frame);
+    t.update(sideways, 9 * _frame);
+    s = t.update(sideways, 10 * _frame);
+    expect(s.corners, _square);
+    _expectShowsSolutionOf(s, a);
   });
 
   test('cells filled in after the puzzle was solved are not drawn over', () {

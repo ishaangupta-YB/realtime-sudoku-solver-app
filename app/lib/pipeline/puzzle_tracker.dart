@@ -64,14 +64,15 @@ class TrackerConfig {
     this.window = 12,
     this.minLooks = 6,
     this.stableShare = 0.75,
-    this.candidateShare = 0.15,
-    this.maxOpenCells = 6,
+    this.minConfidence = 0.9,
+    this.maxUnsureCells = 6,
     this.minGivens = 17,
     this.maxLookAgeMicros = 2000000,
     this.holdMicros = 300000,
     this.forgetMicros = 3000000,
     this.maxConflicts = 6,
     this.conflictFramesToUnlock = 3,
+    this.turnFramesToSwitch = 3,
   });
 
   /// Looks kept for voting.
@@ -83,12 +84,13 @@ class TrackerConfig {
   /// Share of the looks one value needs for a cell to count as read.
   final double stableShare;
 
-  /// Share of the looks a value needs to be tried in a cell that is not
-  /// read stably.
-  final double candidateShare;
+  /// Mean confidence the looks that agree on a digit need for the cell to
+  /// count as read.
+  final double minConfidence;
 
-  /// More unstable cells than this and the puzzle is not attempted.
-  final int maxOpenCells;
+  /// More cells than this that show something the looks cannot read, and
+  /// the picture is too poor to attempt.
+  final int maxUnsureCells;
 
   final int minGivens;
   final int maxLookAgeMicros;
@@ -103,11 +105,16 @@ class TrackerConfig {
   /// frame counts as showing a different one.
   final int maxConflicts;
   final int conflictFramesToUnlock;
+
+  /// Frames in a row on which the recognizer must see the page turned the
+  /// same way before the order carried over from earlier frames is changed.
+  final int turnFramesToSwitch;
 }
 
 class _Look {
-  _Look(this.digits, this.time);
+  _Look(this.digits, this.confidences, this.time);
   final Uint8List digits;
+  final Float32List confidences;
   final int time;
 }
 
@@ -133,9 +140,8 @@ class _Accepted {
 /// A single reading is often wrong, and a wrong reading can still be a
 /// valid puzzle with one solution. So a puzzle is accepted only when:
 ///
-/// * several looks agree on every cell, or the few cells they disagree on
-///   have exactly one combination of the values seen that gives a puzzle
-///   with a unique solution;
+/// * several looks agree on the digits used, with high confidence; cells
+///   they do not are left out of the puzzle, never guessed;
 /// * `solveSudoku` reports exactly one solution; and
 /// * `verifySolution` passes.
 ///
@@ -153,7 +159,8 @@ class PuzzleTracker {
   List<Point2>? _pose;
   int _poseTime = 0;
   int _lastSupport = 0;
-  int _orderTime = 0;
+  int _turnWanted = 0;
+  int _turnRun = 0;
   int _conflictRun = 0;
   int _lookCounter = 0;
   String? _lastAttempt;
@@ -169,35 +176,23 @@ class PuzzleTracker {
     _accepted = null;
     _pose = null;
     _lastSupport = 0;
-    _orderTime = 0;
+    _turnRun = 0;
     _conflictRun = 0;
     _lookCounter = 0;
     _lastAttempt = null;
   }
 
-  /// How many quarter turns to apply to freshly detected [corners] so that
-  /// they continue the order of the previous frame. The detector calls the
-  /// corner nearest the frame's top-left the first one, which changes as
-  /// the page turns past 45 degrees.
+  /// The orientation to read freshly detected [corners] in so that they
+  /// continue the order of the previous frame: the number of quarter turns
+  /// from the detector's first corner to the page's top-left one. The
+  /// detector calls the corner nearest the frame's top-left the first one,
+  /// which changes as the page turns past 45 degrees.
   ///
-  /// The previous order is given up when it stops working: when frames
-  /// keep contradicting the accepted puzzle, or when nothing has been
-  /// accepted for a while. The detector's order is used again then, so
-  /// that a view that turned between two frames (the device rotating) is
-  /// not read sideways for good.
+  /// Which way up the page is comes from the recognizer alone: see
+  /// [update]. This only carries its answer from one frame to the next.
   int turnsFor(List<Point2> corners, int timeMicros) {
     final pose = _pose;
-    if (pose == null || timeMicros - _poseTime > config.forgetMicros) {
-      _orderTime = timeMicros;
-      return 0;
-    }
-    final stuck = _accepted != null
-        ? _conflictRun >= config.conflictFramesToUnlock - 1
-        : timeMicros - math.max(_orderTime, _lastSupport) > config.forgetMicros;
-    if (stuck) {
-      _orderTime = timeMicros;
-      return 0;
-    }
+    if (pose == null || timeMicros - _poseTime > config.forgetMicros) return 0;
     var best = 0;
     var bestCost = double.infinity;
     for (var turns = 0; turns < 4; turns++) {
@@ -231,8 +226,9 @@ class PuzzleTracker {
       return const ScanSnapshot.searching();
     }
 
+    reading = _upright(reading, timeMicros);
     _lookCounter++;
-    _looks.add(_Look(reading.digits, timeMicros));
+    _looks.add(_Look(reading.digits, reading.confidences, timeMicros));
     if (_looks.length > config.window) _looks.removeAt(0);
     final corners = _smooth(reading.corners, timeMicros);
 
@@ -284,6 +280,32 @@ class PuzzleTracker {
       corners: corners,
       looks: _looks.length,
     );
+  }
+
+  /// Puts [reading] in the order of the page as the recognizer sees it.
+  ///
+  /// The first look at a grid is turned as the recognizer says. After
+  /// that the order is carried over from the previous frame, and the
+  /// recognizer has to disagree on [TrackerConfig.turnFramesToSwitch]
+  /// frames in a row, the same way each time, to change it: its judgement
+  /// of one frame can be wrong, most easily on a grid with few digits.
+  FrameReading _upright(FrameReading reading, int timeMicros) {
+    final turns = reading.quarterTurns & 3;
+    if (turns == 0) {
+      _turnRun = 0;
+      return reading;
+    }
+    final carried =
+        _pose != null && timeMicros - _poseTime <= config.forgetMicros;
+    if (carried) {
+      _turnRun = turns == _turnWanted ? _turnRun + 1 : 1;
+      _turnWanted = turns;
+      if (_turnRun < config.turnFramesToSwitch) return reading;
+    }
+    _turnRun = 0;
+    // Votes cast in the old order say nothing about the cells of the new.
+    if (carried) _looks.clear();
+    return reading.turned(turns);
   }
 
   ScanSnapshot _solved(List<Point2> corners) {
@@ -355,77 +377,61 @@ class PuzzleTracker {
   }
 
   /// Votes, solves and verifies. Null unless everything holds.
+  ///
+  /// A cell counts as read when the looks agree on it and, for a digit,
+  /// are sure of it. Every other cell is left for the solver to fill, as
+  /// if it were blank: what the looks saw there is not used at all, since
+  /// the true digit may be none of the values seen. If the cells that were
+  /// read are right, a unique solution of that puzzle is the solution of
+  /// the printed one.
   _Accepted? _attempt() {
     final n = _looks.length;
     final puzzle = Uint8List(81);
     final givens = Uint8List(81);
-    final openCells = <int>[];
-    final openValues = <List<int>>[];
+    final unsure = <int>{};
     final counts = Uint8List(10);
+    final sure = Float64List(10);
+    var clues = 0;
     for (var cell = 0; cell < 81; cell++) {
       counts.fillRange(0, 10, 0);
+      sure.fillRange(0, 10, 0);
       for (final look in _looks) {
-        counts[look.digits[cell]]++;
+        final v = look.digits[cell];
+        counts[v]++;
+        sure[v] += look.confidences[cell];
       }
       var best = 0;
       for (var v = 1; v < 10; v++) {
         if (counts[v] > counts[best]) best = v;
       }
-      if (counts[best] >= config.stableShare * n) {
+      final agreed = counts[best] >= config.stableShare * n;
+      if (agreed && best == 0) continue;
+      if (agreed && sure[best] >= config.minConfidence * counts[best]) {
         puzzle[cell] = best;
         givens[cell] = best;
+        clues++;
         continue;
       }
-      if (openCells.length == config.maxOpenCells) return null;
-      openCells.add(cell);
-      openValues.add([
-        for (var v = 0; v < 10; v++)
-          if (counts[v] >= config.candidateShare * n) v,
-      ]);
-      // Printed unless mostly seen blank; never drawn over when in doubt.
-      if (counts[0] < config.stableShare * n) givens[cell] = 10;
+      if (unsure.length == config.maxUnsureCells) return null;
+      unsure.add(cell);
+      // Something is printed here: never drawn over.
+      givens[cell] = 10;
     }
+    if (clues < config.minGivens) return null;
 
-    final key = '${String.fromCharCodes(puzzle)}|$openCells|$openValues';
+    final key = String.fromCharCodes(puzzle);
     if (key == _lastAttempt) return null;
     _lastAttempt = key;
 
-    var combos = 1;
-    for (final values in openValues) {
-      combos *= values.length;
-      if (combos == 0 || combos > 96) return null;
+    solveCalls++;
+    final result = solveSudoku(puzzle);
+    if (result.status != SolveStatus.solved) return null;
+    final solution = result.solution!;
+    if (!verifySolution(puzzle, solution)) return null;
+    for (final cell in unsure) {
+      givens[cell] = solution[cell];
     }
-    Uint8List? chosen;
-    Uint8List? solution;
-    final trial = Uint8List(81);
-    for (var combo = 0; combo < combos; combo++) {
-      trial.setAll(0, puzzle);
-      var rest = combo, clues = 0;
-      for (var k = 0; k < openCells.length; k++) {
-        final values = openValues[k];
-        trial[openCells[k]] = values[rest % values.length];
-        rest ~/= values.length;
-      }
-      for (var i = 0; i < 81; i++) {
-        if (trial[i] != 0) clues++;
-      }
-      if (clues < config.minGivens) continue;
-      solveCalls++;
-      final result = solveSudoku(trial);
-      if (result.status != SolveStatus.solved) continue;
-      final found = result.solution!;
-      if (solution != null && !_same(solution, found)) return null;
-      if (solution == null) {
-        solution = found;
-        chosen = Uint8List.fromList(trial);
-      }
-    }
-    if (solution == null || chosen == null) return null;
-    if (!verifySolution(chosen, solution)) return null;
-    for (final cell in openCells) {
-      if (givens[cell] != 0) givens[cell] = solution[cell];
-    }
-    return _Accepted(chosen, givens, solution, openCells.toSet());
+    return _Accepted(puzzle, givens, solution, unsure);
   }
 
   static bool _same(Uint8List a, Uint8List b) {
