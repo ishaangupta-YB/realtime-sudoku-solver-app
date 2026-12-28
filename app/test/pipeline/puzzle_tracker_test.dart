@@ -371,6 +371,19 @@ void main() {
       expect(t.trustOrientation(3 * _frame + 200000), isFalse);
     });
 
+    test('after a gap the lock needs agreeing looks again', () {
+      final t = PuzzleTracker();
+      for (var i = 0; i < 4; i++) {
+        t.update(_reading(a), i * _frame);
+      }
+      final later = 3 * _frame + 200000;
+      t.update(_reading(a), later);
+      expect(t.trustOrientation(later + _frame), isFalse);
+      t.update(_reading(a), later + _frame);
+      t.update(_reading(a), later + 2 * _frame);
+      expect(t.trustOrientation(later + 3 * _frame), isTrue);
+    });
+
     test('frames that contradict the shown puzzle end the lock', () {
       final t = PuzzleTracker();
       for (var i = 0; i < 8; i++) {
