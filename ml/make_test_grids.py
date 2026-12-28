@@ -23,10 +23,11 @@ SEED = 4_000_000
 
 def main():
     OUT.mkdir(parents=True, exist_ok=True)
-    fonts = synth.font_paths("heldout")
-    handwriting = synth.mnist_digits(train=False)
     crops_only = "--crops-only" in sys.argv[1:]
     old = json.loads((OUT / "index.json").read_text()) if crops_only else None
+    if not crops_only:
+        fonts = synth.font_paths("heldout")
+        handwriting = synth.mnist_digits(train=False)
     index = []
     for i in range(PRINTED + HANDWRITTEN):
         kind = "printed" if i < PRINTED else "handwritten"
