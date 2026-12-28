@@ -25,6 +25,7 @@ Future<FakeLibrary> _pumpApp(
   await tester.pumpWidget(
     SudokuArApp(
       library: fakes,
+      createPipeline: null,
       initialThemeMode: themeMode,
       overlayBuilder: overlayBuilder,
       onSourceChanged: onSourceChanged,
