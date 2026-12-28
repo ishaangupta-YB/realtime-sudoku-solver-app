@@ -1,6 +1,8 @@
 import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:opencv_dart/opencv_dart.dart' as cv;
+import 'package:sudoku_vision/src/digits/opencv_digit_recognizer.dart';
 import 'package:sudoku_vision/sudoku_vision.dart';
 
 import 'fixtures.dart';
@@ -48,6 +50,37 @@ void main() {
     final (wrong, cells) = errors(handwritten);
     printOnFailure('$wrong of $cells cells wrong');
     expect(wrong, lessThanOrEqualTo(handwrittenBudget));
+  });
+
+  test('turned() turns a grid counter-clockwise', () {
+    final grid = List<int>.generate(81, (i) => i);
+    expect(turned(grid, 1).first, 8);
+    expect(turned(grid, 1)[72], 0);
+    expect(turned(grid, 2).first, 80);
+    expect(turned(grid, 4), grid);
+  });
+
+  test('reads a page lying sideways or upside down', () {
+    final recognizer = OpenCvDigitRecognizer(loadModel());
+    var wrong = 0;
+    for (final fixture in fixtures.where((f) => f.kind == 'printed')) {
+      var image = cv.Mat.fromList(450, 450, cv.MatType.CV_8UC1, fixture.warped);
+      for (var turns = 1; turns <= 3; turns++) {
+        final next = cv.rotate(image, cv.ROTATE_90_CLOCKWISE);
+        image.dispose();
+        image = next;
+        final readings = recognizer.recognize(Uint8List.fromList(image.data));
+        expect(recognizer.quarterTurns, turns, reason: fixture.name);
+        final upright = turned(readings, turns);
+        for (var cell = 0; cell < 81; cell++) {
+          if (upright[cell].digit != fixture.digits[cell]) wrong++;
+        }
+      }
+      image.dispose();
+    }
+    recognizer.dispose();
+    printOnFailure('$wrong of ${12 * 3 * 81} turned cells wrong');
+    expect(wrong, lessThanOrEqualTo(3 * printedBudget));
   });
 
   test('is confident about the cells it gets right', () {
@@ -106,7 +139,7 @@ void main() {
     }
     final ms = watch.elapsedMicroseconds / 1000 / (rounds * frames.length);
     // ignore: avoid_print
-    print('recognize: ${ms.toStringAsFixed(2)} ms per grid');
+    printOnFailure('recognize: ${ms.toStringAsFixed(2)} ms per grid');
     // Loose bound for slow CI machines; the measured figure is in the handoff.
     expect(ms, lessThan(100));
   });
