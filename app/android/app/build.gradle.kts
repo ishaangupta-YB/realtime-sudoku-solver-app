@@ -11,7 +11,8 @@ plugins {
 // it installs for testing but cannot be published. See the README.
 val keyProperties = Properties().apply {
     val file = rootProject.file("key.properties")
-    if (file.exists()) file.inputStream().use { load(it) }
+    // Read as UTF-8, so a password need not be ASCII.
+    if (file.exists()) file.reader().use { load(it) }
 }
 val hasReleaseKey = keyProperties.containsKey("storeFile")
 
