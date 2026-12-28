@@ -27,10 +27,10 @@ Tick an item only when it is merged-ready with tests passing.
 
 ## Phase 1C: digit recognition (`ml/`, `packages/sudoku_vision/lib/src/digits/`, `packages/sudoku_vision/assets/`)
 
-- [ ] Training pipeline and reproducible export to `digits.onnx`
-- [ ] `DigitRecognizer` implementation on OpenCV DNN
-- [ ] Held-out accuracy, including empty cells, in the handoff note
-- [ ] Dart test that loads the model and reads rendered grids
+- [x] Training pipeline and reproducible export to `digits.onnx`
+- [x] `DigitRecognizer` implementation on OpenCV DNN
+- [x] Held-out accuracy, including empty cells, in the handoff note
+- [x] Dart test that loads the model and reads rendered grids
 
 ## Phase 1D: app shell (`app/`)
 
