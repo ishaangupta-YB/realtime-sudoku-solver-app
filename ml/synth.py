@@ -148,6 +148,10 @@ def render_grid(rng, fonts, handwriting, handwriting_rate):
             size = (max(2, round(glyph.shape[1] * scale * rng.uniform(0.85, 1.15))), max(2, round(height)))
             alpha = cv2.resize(glyph, size, interpolation=cv2.INTER_CUBIC).astype(np.float32) / 255
             alpha = np.clip((alpha - 0.35) * 4, 0, 1)
+            # Room for the corners to turn into, so no stroke is cut off.
+            room = int(np.ceil(0.1 * max(size)))
+            alpha = cv2.copyMakeBorder(alpha, room, room, room, room, cv2.BORDER_CONSTANT, value=0)
+            size = (size[0] + 2 * room, size[1] + 2 * room)
             rotation = cv2.getRotationMatrix2D((size[0] / 2, size[1] / 2), rng.uniform(-10, 10), 1)
             alpha = cv2.warpAffine(alpha, rotation, size)
             x = round(margin + (col + 0.5 + rng.uniform(-0.08, 0.08)) * cell - size[0] / 2)
