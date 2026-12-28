@@ -39,11 +39,15 @@ double _percentile(List<double> values, double p) {
   return sorted[((sorted.length - 1) * p).round()];
 }
 
+/// Percentiles of [ms]; only the count when there is nothing to report,
+/// since JSON has no NaN.
 Map<String, Object> _timing(List<double> ms) => {
   'n': ms.length,
-  'p50_ms': _round(_percentile(ms, 0.5)),
-  'p95_ms': _round(_percentile(ms, 0.95)),
-  'max_ms': _round(_percentile(ms, 1)),
+  if (ms.isNotEmpty) ...{
+    'p50_ms': _round(_percentile(ms, 0.5)),
+    'p95_ms': _round(_percentile(ms, 0.95)),
+    'max_ms': _round(_percentile(ms, 1)),
+  },
 };
 
 double _round(double v) => v.isNaN ? v : (v * 100).round() / 100;
