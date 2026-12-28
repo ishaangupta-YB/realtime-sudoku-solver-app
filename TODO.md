@@ -52,6 +52,6 @@ Tick an item only when it is merged-ready with tests passing.
 
 - [ ] Accuracy benchmark over all fixtures
 - [ ] macOS end-to-end run from recorded video
-- [ ] Android build and device or emulator run
+- [x] Android build and device or emulator run (emulator only, see `docs/handoff/3C.md`; no physical phone yet)
 - [ ] Release builds: APK and macOS app
 - [ ] README with usage, screenshots and measured results
