@@ -419,7 +419,7 @@ class PuzzleTracker {
     }
     if (clues < config.minGivens) return null;
 
-    final key = String.fromCharCodes(puzzle);
+    final key = '${String.fromCharCodes(puzzle)}|$unsure';
     if (key == _lastAttempt) return null;
     _lastAttempt = key;
 
