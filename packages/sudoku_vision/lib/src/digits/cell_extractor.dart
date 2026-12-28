@@ -140,24 +140,37 @@ class CellExtractor {
       var y0 = stats[mainLabel * 5 + 1];
       var x1 = x0 + stats[mainLabel * 5 + 2];
       var y1 = y0 + stats[mainLabel * 5 + 3];
-      // Pull in broken-off pieces of the same glyph.
-      final left = _max(x0 - _fragmentMargin, col * _cell + _cellInset);
-      final top = _max(y0 - _fragmentMargin, row * _cell + _cellInset);
-      final right = _min(x1 + _fragmentMargin, (col + 1) * _cell - _cellInset);
-      final bottom = _min(y1 + _fragmentMargin, (row + 1) * _cell - _cellInset);
+      // Pull in broken-off pieces of the same glyph: anything inside the
+      // cell that lies within _fragmentMargin of what is already chosen.
+      final left = col * _cell + _cellInset;
+      final top = row * _cell + _cellInset;
+      final right = (col + 1) * _cell - _cellInset;
+      final bottom = (row + 1) * _cell - _cellInset;
       final chosen = <int>[mainLabel];
-      for (final label in perCell[cell]) {
-        if (label == mainLabel) continue;
-        final x = stats[label * 5];
-        final y = stats[label * 5 + 1];
-        final w = stats[label * 5 + 2];
-        final h = stats[label * 5 + 3];
-        if (x >= left && y >= top && x + w <= right && y + h <= bottom) {
-          chosen.add(label);
-          x0 = _min(x0, x);
-          y0 = _min(y0, y);
-          x1 = _max(x1, x + w);
-          y1 = _max(y1, y + h);
+      var grew = true;
+      while (grew) {
+        grew = false;
+        for (final label in perCell[cell]) {
+          if (chosen.contains(label)) continue;
+          final x = stats[label * 5];
+          final y = stats[label * 5 + 1];
+          final w = stats[label * 5 + 2];
+          final h = stats[label * 5 + 3];
+          if (x >= left &&
+              y >= top &&
+              x + w <= right &&
+              y + h <= bottom &&
+              x <= x1 + _fragmentMargin &&
+              x + w >= x0 - _fragmentMargin &&
+              y <= y1 + _fragmentMargin &&
+              y + h >= y0 - _fragmentMargin) {
+            chosen.add(label);
+            grew = true;
+            x0 = _min(x0, x);
+            y0 = _min(y0, y);
+            x1 = _max(x1, x + w);
+            y1 = _max(y1, y + h);
+          }
         }
       }
       final w = x1 - x0;
