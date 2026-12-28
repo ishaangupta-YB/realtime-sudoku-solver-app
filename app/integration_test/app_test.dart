@@ -40,6 +40,10 @@ const _samplePuzzle =
     '607009000580104003000003875000200006051000004000941300000012038005300120000800000';
 
 final _out = Directory('${Directory.systemTemp.path}/sudoku_ar_run');
+
+/// Fixtures always photographed: the page that lies sideways.
+const _alwaysShot = {'wichtounet_image1024'};
+
 final _fixtures = Directory('${Directory.systemTemp.path}/sudoku_ar_fixtures');
 
 Uint8List _cells(String s) =>
@@ -233,7 +237,9 @@ void main() {
                 ? solved
                 : silent)
             .add(name);
-        if (labels.indexOf(label) % 8 == 0 || !shown) {
+        if (labels.indexOf(label) % 8 == 0 ||
+            !shown ||
+            _alwaysShot.contains(name)) {
           await screenshot(tester, 'fixture_$name');
         }
       }
