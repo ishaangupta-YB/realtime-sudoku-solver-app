@@ -5,10 +5,14 @@
 // 'flutter create' template.
 
 // The application's name. By default this is also the title of the Flutter window.
-PRODUCT_NAME = sudoku_ar
+PRODUCT_NAME = Sudoku AR
 
 // The application's bundle identifier
-PRODUCT_BUNDLE_IDENTIFIER = com.ishaangupta.sudokuAr
+PRODUCT_BUNDLE_IDENTIFIER = com.ishaangupta.sudoku_ar
 
 // The copyright displayed in application information
-PRODUCT_COPYRIGHT = Copyright © 2026 com.ishaangupta. All rights reserved.
+PRODUCT_COPYRIGHT = Copyright © 2026 Ishaan Gupta.
+
+// Your own signing settings, if any: see Signing.xcconfig.example.
+// Without the file the app is signed ad hoc, which runs on this Mac only.
+#include? "Signing.xcconfig"

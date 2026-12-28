@@ -51,7 +51,7 @@ Tick an item only when it is merged-ready with tests passing.
 ## Phase 3: verification and release
 
 - [ ] Accuracy benchmark over all fixtures
-- [ ] macOS end-to-end run from recorded video
+- [x] macOS end-to-end run from recorded video
 - [x] Android build and device or emulator run (emulator only, see `docs/handoff/3C.md`; no physical phone yet)
-- [ ] Release builds: APK and macOS app
-- [ ] README with usage, screenshots and measured results
+- [x] Release builds: APK and macOS app
+- [x] README with usage, screenshots and measured results
