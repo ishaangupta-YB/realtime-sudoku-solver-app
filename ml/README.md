@@ -13,7 +13,7 @@ python3.12 -m venv .venv && .venv/bin/pip install -r requirements.txt
 .venv/bin/python train.py             # runs/digits.pt (ignored)
 .venv/bin/python export.py            # digits.onnx, checked in OpenCV DNN
 .venv/bin/python evaluate.py          # held-out accuracy and timing
-.venv/bin/python make_test_grids.py   # fixtures for the Dart tests
+.venv/bin/python make_test_grids.py   # fixtures for the Dart tests (--crops-only keeps the photos)
 ```
 
 | File | Purpose |
