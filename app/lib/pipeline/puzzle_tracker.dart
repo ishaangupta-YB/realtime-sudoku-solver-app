@@ -153,6 +153,7 @@ class PuzzleTracker {
   List<Point2>? _pose;
   int _poseTime = 0;
   int _lastSupport = 0;
+  int _orderTime = 0;
   int _conflictRun = 0;
   int _lookCounter = 0;
   String? _lastAttempt;
@@ -167,6 +168,8 @@ class PuzzleTracker {
     _looks.clear();
     _accepted = null;
     _pose = null;
+    _lastSupport = 0;
+    _orderTime = 0;
     _conflictRun = 0;
     _lookCounter = 0;
     _lastAttempt = null;
@@ -177,16 +180,22 @@ class PuzzleTracker {
   /// corner nearest the frame's top-left the first one, which changes as
   /// the page turns past 45 degrees.
   ///
-  /// Only an accepted puzzle that the frames still agree with vouches for
-  /// the previous order. Without one, or when frames keep contradicting
-  /// it, the detector's order is used again, so that a view that turned
-  /// between two frames (the device rotating) is not read sideways for
-  /// good.
+  /// The previous order is given up when it stops working: when frames
+  /// keep contradicting the accepted puzzle, or when nothing has been
+  /// accepted for a while. The detector's order is used again then, so
+  /// that a view that turned between two frames (the device rotating) is
+  /// not read sideways for good.
   int turnsFor(List<Point2> corners, int timeMicros) {
     final pose = _pose;
-    if (pose == null || timeMicros - _poseTime > config.forgetMicros) return 0;
-    if (_accepted == null ||
-        _conflictRun >= config.conflictFramesToUnlock - 1) {
+    if (pose == null || timeMicros - _poseTime > config.forgetMicros) {
+      _orderTime = timeMicros;
+      return 0;
+    }
+    final stuck = _accepted != null
+        ? _conflictRun >= config.conflictFramesToUnlock - 1
+        : timeMicros - math.max(_orderTime, _lastSupport) > config.forgetMicros;
+    if (stuck) {
+      _orderTime = timeMicros;
       return 0;
     }
     var best = 0;
