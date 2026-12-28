@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:file_selector/file_selector.dart';
 import 'package:flutter/services.dart';
+import 'package:image_picker/image_picker.dart';
 
 import '../sources/camera_frame_source.dart';
 import '../sources/preview_frame_source.dart';
@@ -38,17 +39,24 @@ class DeviceSourceLibrary implements SourceLibrary {
     uniformTypeIdentifiers: ['public.image'],
   );
 
+  // On Android `file_selector` reads the whole file into memory, which a
+  // long video does not survive; `image_picker` copies it to the cache
+  // directory instead.
   @override
   Future<PreviewFrameSource?> open(SourceKind kind) async {
     switch (kind) {
       case SourceKind.camera:
         return CameraFrameSource();
       case SourceKind.video:
-        final file = await openFile(acceptedTypeGroups: const [_videos]);
+        final file = Platform.isAndroid
+            ? await ImagePicker().pickVideo(source: ImageSource.gallery)
+            : await openFile(acceptedTypeGroups: const [_videos]);
         if (file == null) return null;
         return VideoFileFrameSource(file.path, label: file.name);
       case SourceKind.image:
-        final file = await openFile(acceptedTypeGroups: const [_images]);
+        final file = Platform.isAndroid
+            ? await ImagePicker().pickImage(source: ImageSource.gallery)
+            : await openFile(acceptedTypeGroups: const [_images]);
         if (file == null) return null;
         return StillImageFrameSource.file(file.path, label: file.name);
       case SourceKind.sampleImage:
