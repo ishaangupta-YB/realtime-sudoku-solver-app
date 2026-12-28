@@ -1,0 +1,269 @@
+import 'dart:typed_data';
+
+import 'package:opencv_dart/opencv_dart.dart' as cv;
+
+import '../types.dart';
+
+/// Side length of one model input.
+const int cellInputSize = 28;
+
+/// The 81 model inputs cut from one rectified grid.
+class ExtractedCells {
+  ExtractedCells(this.crops, this.hasInk);
+
+  /// 81 crops of [cellInputSize] x [cellInputSize] bytes, row-major, white
+  /// glyph on black. A cell without ink is all zero.
+  final Uint8List crops;
+
+  /// Whether a digit-sized blob was found near the centre of each cell.
+  final List<bool> hasInk;
+}
+
+/// Cuts the cells out of a rectified grid and removes the grid lines.
+///
+/// Must stay step-for-step identical to `ml/preprocess.py`: the model is
+/// trained on that script's output. `cell_extractor_test.dart` compares the
+/// two.
+class CellExtractor {
+  static const int _cell = warpedSize ~/ 9;
+  static const int _box = 20;
+  static const int _backgroundKernel = 21;
+  static const int _inkPercent = 85;
+  static const int _lineRun = 47;
+  static const int _maxSpan = 60;
+  static const int _minHeight = 13;
+  static const int _maxHeight = 46;
+  static const int _minWidth = 3;
+  static const int _maxWidth = 44;
+  static const int _minArea = 20;
+  static const int _maxCentreOffset = 14;
+  static const int _fragmentMargin = 4;
+  static const int _fragmentMinArea = 4;
+  static const int _cellInset = 3;
+
+  final cv.Mat _background = cv.getStructuringElement(cv.MORPH_RECT, (
+    _backgroundKernel,
+    _backgroundKernel,
+  ));
+  final cv.Mat _horizontal = cv.getStructuringElement(cv.MORPH_RECT, (
+    _lineRun,
+    1,
+  ));
+  final cv.Mat _vertical = cv.getStructuringElement(cv.MORPH_RECT, (
+    1,
+    _lineRun,
+  ));
+  final cv.Mat _square = cv.getStructuringElement(cv.MORPH_RECT, (3, 3));
+
+  ExtractedCells extract(Uint8List warped) {
+    if (warped.length != warpedSize * warpedSize) {
+      throw ArgumentError.value(
+        warped.length,
+        'warped.length',
+        'expected $warpedSize x $warpedSize bytes',
+      );
+    }
+    final source = cv.Mat.fromList(
+      warpedSize,
+      warpedSize,
+      cv.MatType.CV_8UC1,
+      warped,
+    );
+    final ink = _removeGridLines(_binarize(source));
+    source.dispose();
+
+    final labelMat = cv.Mat.empty();
+    final statMat = cv.Mat.empty();
+    final centroids = cv.Mat.empty();
+    final count = cv.connectedComponentsWithStats(
+      ink,
+      labelMat,
+      statMat,
+      centroids,
+      8,
+      cv.MatType.CV_32S,
+      cv.CCL_DEFAULT,
+    );
+    final labelBytes = labelMat.data;
+    final labels = labelBytes.buffer.asInt32List(
+      labelBytes.offsetInBytes,
+      warpedSize * warpedSize,
+    );
+    final statBytes = statMat.data;
+    final stats = statBytes.buffer.asInt32List(
+      statBytes.offsetInBytes,
+      count * 5,
+    );
+
+    final main = List<int>.filled(81, -1);
+    final mainArea = List<int>.filled(81, 0);
+    final perCell = List<List<int>>.generate(81, (_) => []);
+    for (var label = 1; label < count; label++) {
+      final x = stats[label * 5];
+      final y = stats[label * 5 + 1];
+      final w = stats[label * 5 + 2];
+      final h = stats[label * 5 + 3];
+      final area = stats[label * 5 + 4];
+      if (w > _maxSpan || h > _maxSpan || area < _fragmentMinArea) continue;
+      // Twice the centre, to stay in integers.
+      final cx2 = 2 * x + w;
+      final cy2 = 2 * y + h;
+      final col = _min(cx2 ~/ (2 * _cell), 8);
+      final row = _min(cy2 ~/ (2 * _cell), 8);
+      final cell = row * 9 + col;
+      perCell[cell].add(label);
+      final dx2 = (cx2 - (2 * col + 1) * _cell).abs();
+      final dy2 = (cy2 - (2 * row + 1) * _cell).abs();
+      if (h >= _minHeight &&
+          h <= _maxHeight &&
+          w >= _minWidth &&
+          w <= _maxWidth &&
+          area >= _minArea &&
+          dx2 <= 2 * _maxCentreOffset &&
+          dy2 <= 2 * _maxCentreOffset &&
+          area > mainArea[cell]) {
+        main[cell] = label;
+        mainArea[cell] = area;
+      }
+    }
+
+    const inputArea = cellInputSize * cellInputSize;
+    final crops = Uint8List(81 * inputArea);
+    final hasInk = List<bool>.filled(81, false);
+    for (var cell = 0; cell < 81; cell++) {
+      final mainLabel = main[cell];
+      if (mainLabel < 0) continue;
+      hasInk[cell] = true;
+      final row = cell ~/ 9;
+      final col = cell % 9;
+      var x0 = stats[mainLabel * 5];
+      var y0 = stats[mainLabel * 5 + 1];
+      var x1 = x0 + stats[mainLabel * 5 + 2];
+      var y1 = y0 + stats[mainLabel * 5 + 3];
+      // Pull in broken-off pieces of the same glyph.
+      final left = _max(x0 - _fragmentMargin, col * _cell + _cellInset);
+      final top = _max(y0 - _fragmentMargin, row * _cell + _cellInset);
+      final right = _min(x1 + _fragmentMargin, (col + 1) * _cell - _cellInset);
+      final bottom = _min(y1 + _fragmentMargin, (row + 1) * _cell - _cellInset);
+      final chosen = <int>[mainLabel];
+      for (final label in perCell[cell]) {
+        if (label == mainLabel) continue;
+        final x = stats[label * 5];
+        final y = stats[label * 5 + 1];
+        final w = stats[label * 5 + 2];
+        final h = stats[label * 5 + 3];
+        if (x >= left && y >= top && x + w <= right && y + h <= bottom) {
+          chosen.add(label);
+          x0 = _min(x0, x);
+          y0 = _min(y0, y);
+          x1 = _max(x1, x + w);
+          y1 = _max(y1, y + h);
+        }
+      }
+      final w = x1 - x0;
+      final h = y1 - y0;
+      final glyph = Uint8List(w * h);
+      for (var y = 0; y < h; y++) {
+        final from = (y0 + y) * warpedSize + x0;
+        for (var x = 0; x < w; x++) {
+          if (chosen.contains(labels[from + x])) glyph[y * w + x] = 255;
+        }
+      }
+      _fitToInput(glyph, w, h, crops, cell * inputArea);
+    }
+
+    ink.dispose();
+    labelMat.dispose();
+    statMat.dispose();
+    centroids.dispose();
+    return ExtractedCells(crops, hasInk);
+  }
+
+  /// Ink mask (255 = ink) that is independent of lighting and contrast.
+  cv.Mat _binarize(cv.Mat source) {
+    final blurred = cv.gaussianBlur(source, (3, 3), 0);
+    final background = cv.morphologyEx(
+      blurred,
+      cv.MORPH_CLOSE,
+      _background,
+      borderType: cv.BORDER_REPLICATE,
+    );
+    final flat = cv.divide(blurred, background, scale: 255);
+    // Paper is most of the image, so the median is the paper level.
+    final histogram = Int32List(256);
+    final pixels = flat.data;
+    for (var i = 0; i < pixels.length; i++) {
+      histogram[pixels[i]]++;
+    }
+    final rank = (pixels.length - 1) ~/ 2;
+    var paper = 0;
+    for (var seen = histogram[0]; seen <= rank; seen += histogram[paper]) {
+      paper++;
+    }
+    final (_, ink) = cv.threshold(
+      flat,
+      (paper * _inkPercent ~/ 100).toDouble(),
+      255,
+      cv.THRESH_BINARY_INV,
+    );
+    blurred.dispose();
+    background.dispose();
+    flat.dispose();
+    return ink;
+  }
+
+  /// Erases long straight runs, so a digit touching a line survives.
+  cv.Mat _removeGridLines(cv.Mat ink) {
+    final rows = cv.morphologyEx(
+      ink,
+      cv.MORPH_OPEN,
+      _horizontal,
+      borderType: cv.BORDER_REPLICATE,
+    );
+    final columns = cv.morphologyEx(
+      ink,
+      cv.MORPH_OPEN,
+      _vertical,
+      borderType: cv.BORDER_REPLICATE,
+    );
+    final lines = cv.bitwiseOR(rows, columns);
+    final wide = cv.dilate(lines, _square, borderType: cv.BORDER_REPLICATE);
+    final keep = cv.bitwiseNOT(wide);
+    final result = cv.bitwiseAND(ink, keep);
+    for (final mat in [ink, rows, columns, lines, wide, keep]) {
+      mat.dispose();
+    }
+    return result;
+  }
+
+  /// Scales the glyph so its longer side is [_box] and centres it.
+  void _fitToInput(Uint8List glyph, int w, int h, Uint8List out, int offset) {
+    final longer = _max(w, h);
+    final newW = _max(1, (w * _box + longer ~/ 2) ~/ longer);
+    final newH = _max(1, (h * _box + longer ~/ 2) ~/ longer);
+    final source = cv.Mat.fromList(h, w, cv.MatType.CV_8UC1, glyph);
+    final scaled = cv.resize(source, (
+      newW,
+      newH,
+    ), interpolation: longer > _box ? cv.INTER_AREA : cv.INTER_LINEAR);
+    final pixels = scaled.data;
+    final ox = (cellInputSize - newW) ~/ 2;
+    final oy = (cellInputSize - newH) ~/ 2;
+    for (var y = 0; y < newH; y++) {
+      final to = offset + (oy + y) * cellInputSize + ox;
+      out.setRange(to, to + newW, pixels, y * newW);
+    }
+    source.dispose();
+    scaled.dispose();
+  }
+
+  void dispose() {
+    _background.dispose();
+    _horizontal.dispose();
+    _vertical.dispose();
+    _square.dispose();
+  }
+}
+
+int _min(int a, int b) => a < b ? a : b;
+int _max(int a, int b) => a > b ? a : b;
