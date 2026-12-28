@@ -34,10 +34,10 @@ Tick an item only when it is merged-ready with tests passing.
 
 ## Phase 1D: app shell (`app/`)
 
-- [ ] Camera permission setup for Android and macOS
-- [ ] `FrameSource` implementations: live camera, video file, still image
-- [ ] Camera preview screen and visual design, light and dark
-- [ ] Widget tests
+- [x] Camera permission setup for Android and macOS
+- [x] `FrameSource` implementations: live camera, video file, still image
+- [x] Camera preview screen and visual design, light and dark
+- [x] Widget tests
 
 ## Phase 2: integration (`app/`)
 
