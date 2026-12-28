@@ -1,5 +1,6 @@
 import 'package:camera/camera.dart';
 import 'package:camera_platform_interface/camera_platform_interface.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sudoku_ar/sources/camera_frame_source.dart';
@@ -14,35 +15,47 @@ void main() {
   group('cameraFrameRotation', () {
     int rotation(
       int sensor,
-      DeviceOrientation device, [
+      int display, [
       CameraLensDirection lens = CameraLensDirection.back,
     ]) => cameraFrameRotation(
       sensorOrientation: sensor,
-      deviceOrientation: device,
+      displayRotation: display,
       lensDirection: lens,
     );
 
     test('a webcam needs no rotation', () {
-      expect(
-        rotation(0, DeviceOrientation.portraitUp, CameraLensDirection.external),
-        0,
-      );
+      expect(rotation(0, 0, CameraLensDirection.external), 0);
     });
 
-    test('a phone back camera follows the device', () {
-      expect(rotation(90, DeviceOrientation.portraitUp), 90);
-      expect(rotation(90, DeviceOrientation.landscapeLeft), 0);
-      expect(rotation(90, DeviceOrientation.portraitDown), 270);
-      expect(rotation(90, DeviceOrientation.landscapeRight), 180);
+    test('a phone back camera turns against the display', () {
+      expect(rotation(90, 0), 90);
+      expect(rotation(90, 90), 0);
+      expect(rotation(90, 180), 270);
+      expect(rotation(90, 270), 180);
     });
 
-    test('a phone front camera turns the other way', () {
+    test('a phone front camera turns with the display', () {
       const front = CameraLensDirection.front;
-      expect(rotation(270, DeviceOrientation.portraitUp, front), 270);
-      expect(rotation(270, DeviceOrientation.landscapeLeft, front), 0);
-      expect(rotation(270, DeviceOrientation.portraitDown, front), 90);
-      expect(rotation(270, DeviceOrientation.landscapeRight, front), 180);
+      expect(rotation(270, 0, front), 270);
+      expect(rotation(270, 90, front), 0);
+      expect(rotation(270, 180, front), 90);
+      expect(rotation(270, 270, front), 180);
     });
+
+    test('a landscape tablet at rest needs no rotation', () {
+      expect(rotation(0, 0), 0);
+      expect(rotation(0, 90), 270);
+    });
+  });
+
+  test('portraitDeviceDisplayRotation follows the device orientation', () {
+    expect(portraitDeviceDisplayRotation(DeviceOrientation.portraitUp), 0);
+    expect(portraitDeviceDisplayRotation(DeviceOrientation.landscapeLeft), 90);
+    expect(portraitDeviceDisplayRotation(DeviceOrientation.portraitDown), 180);
+    expect(
+      portraitDeviceDisplayRotation(DeviceOrientation.landscapeRight),
+      270,
+    );
   });
 
   group('grayFrameFromCameraImage', () {
@@ -141,6 +154,58 @@ void main() {
       await pumpEventQueue();
       expect(frames[1].luma, [1, 2, 3, 4, 5, 6]);
       expect(source.frameSize.value, const Size(3, 2));
+    });
+
+    test('uses the display rotation Android reports', () async {
+      // A tablet that is naturally landscape: the plugin reports
+      // landscapeLeft while the display is not rotated, and the sensor is
+      // mounted at 0.
+      var displayRotation = 0;
+      platform.cameras = const [FakeCameraPlatform.webcam];
+      final tablet = CameraFrameSource(
+        displayRotation: () async => displayRotation,
+      );
+      addTearDown(tablet.dispose);
+      await tablet.start();
+      final frames = <GrayFrame>[];
+      final subscription = tablet.frames.listen(frames.add);
+      addTearDown(subscription.cancel);
+
+      platform.rotateDevice(DeviceOrientation.landscapeLeft);
+      await pumpEventQueue();
+      platform.emitLuma([1, 2, 3, 4, 5, 6], width: 3, height: 2);
+      await pumpEventQueue();
+      expect(frames[0].luma, [1, 2, 3, 4, 5, 6]);
+      expect(tablet.frameSize.value, const Size(3, 2));
+
+      displayRotation = 90;
+      platform.rotateDevice(DeviceOrientation.portraitUp);
+      await pumpEventQueue();
+      platform.emitLuma([1, 2, 3, 4, 5, 6], width: 3, height: 2);
+      await pumpEventQueue();
+      expect(frames[1].luma, [3, 6, 2, 5, 1, 4]);
+      expect(tablet.frameSize.value, const Size(2, 3));
+    });
+
+    test('does not rotate desktop camera frames', () async {
+      // camera_desktop always reports landscapeLeft.
+      debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
+      addTearDown(() => debugDefaultTargetPlatformOverride = null);
+      platform.cameras = const [FakeCameraPlatform.webcam];
+      final desktop = CameraFrameSource();
+      addTearDown(desktop.dispose);
+      await desktop.start();
+      final frames = <GrayFrame>[];
+      final subscription = desktop.frames.listen(frames.add);
+      addTearDown(subscription.cancel);
+
+      platform.rotateDevice(DeviceOrientation.landscapeLeft);
+      await pumpEventQueue();
+      platform.emitLuma([1, 2, 3, 4, 5, 6], width: 3, height: 2);
+      await pumpEventQueue();
+      expect(frames[0].luma, [1, 2, 3, 4, 5, 6]);
+      expect(desktop.frameSize.value, const Size(3, 2));
+      debugDefaultTargetPlatformOverride = null;
     });
 
     test('drops frames nobody listens for and malformed ones', () async {

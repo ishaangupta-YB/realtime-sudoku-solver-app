@@ -11,26 +11,46 @@ import 'package:sudoku_vision/sudoku_vision.dart';
 import 'luma.dart';
 import 'preview_frame_source.dart';
 
+/// Reads how far the display is turned from the device's natural
+/// orientation, in degrees: 0, 90, 180 or 270.
+typedef DisplayRotationReader = Future<int> Function();
+
 /// Clockwise rotation, in degrees, that makes a camera frame upright.
 ///
 /// [sensorOrientation] is the angle the sensor is mounted at and
-/// [deviceOrientation] how the device is being held. A back camera's image
-/// turns against the device; a front camera's turns with it.
+/// [displayRotation] how far the display is turned from the device's natural
+/// orientation. A back camera's image turns against the display; a front
+/// camera's turns with it.
 int cameraFrameRotation({
   required int sensorOrientation,
-  required DeviceOrientation deviceOrientation,
+  required int displayRotation,
   required CameraLensDirection lensDirection,
 }) {
-  final device = switch (deviceOrientation) {
+  final rotation = lensDirection == CameraLensDirection.front
+      ? sensorOrientation + displayRotation
+      : sensorOrientation - displayRotation;
+  return (rotation % 360 + 360) % 360;
+}
+
+/// The display rotation of a device whose natural orientation is portrait.
+///
+/// Only a fallback: a tablet that is naturally landscape reports
+/// [DeviceOrientation.landscapeLeft] with its display not rotated at all.
+int portraitDeviceDisplayRotation(DeviceOrientation orientation) {
+  return switch (orientation) {
     DeviceOrientation.portraitUp => 0,
     DeviceOrientation.landscapeLeft => 90,
     DeviceOrientation.portraitDown => 180,
     DeviceOrientation.landscapeRight => 270,
   };
-  final rotation = lensDirection == CameraLensDirection.front
-      ? sensorOrientation + device
-      : sensorOrientation - device;
-  return (rotation % 360 + 360) % 360;
+}
+
+const _displayChannel = MethodChannel('sudoku_ar/display');
+
+Future<int> _androidDisplayRotation() async {
+  final quarterTurns = await _displayChannel.invokeMethod<int>('rotation');
+  if (quarterTurns == null) throw StateError('No display rotation');
+  return quarterTurns * 90;
 }
 
 /// Converts a camera frame to an upright [GrayFrame], or returns null when
@@ -66,7 +86,20 @@ GrayFrame? grayFrameFromCameraImage(CameraImage image, int rotationDegrees) {
 /// The live camera, through the `camera` plugin: CameraX on Android and
 /// AVFoundation (via `camera_desktop`) on macOS.
 class CameraFrameSource implements PreviewFrameSource {
-  CameraFrameSource({this.resolution = ResolutionPreset.high});
+  /// [displayRotation] defaults to asking Android for it. Desktop cameras
+  /// deliver upright frames, so nothing is asked there.
+  CameraFrameSource({
+    this.resolution = ResolutionPreset.high,
+    DisplayRotationReader? displayRotation,
+  }) : _readDisplayRotation =
+           displayRotation ??
+           (defaultTargetPlatform == TargetPlatform.android
+               ? _androidDisplayRotation
+               : null);
+
+  final DisplayRotationReader? _readDisplayRotation;
+  int _displayRotation = 0;
+  DeviceOrientation? _orientation;
 
   /// 720p by default: enough to read a sudoku and cheap to process.
   final ResolutionPreset resolution;
@@ -172,6 +205,12 @@ class CameraFrameSource implements PreviewFrameSource {
       );
       await controller.initialize();
       final active = controller;
+      await _updateDisplayRotation(active);
+      active.addListener(() {
+        if (active.value.deviceOrientation != _orientation) {
+          unawaited(_updateDisplayRotation(active));
+        }
+      });
       await controller.startImageStream((image) => _onImage(active, image));
       _controller.value = controller;
       _state.value = const SourceState.running();
@@ -186,13 +225,26 @@ class CameraFrameSource implements PreviewFrameSource {
     }
   }
 
+  Future<void> _updateDisplayRotation(CameraController controller) async {
+    final read = _readDisplayRotation;
+    if (read == null) return;
+    final orientation = controller.value.deviceOrientation;
+    _orientation = orientation;
+    int rotation;
+    try {
+      rotation = await read();
+    } on Object {
+      rotation = portraitDeviceDisplayRotation(orientation);
+    }
+    // A newer orientation may have arrived while this one was being read.
+    if (_orientation == orientation) _displayRotation = rotation;
+  }
+
   void _onImage(CameraController controller, CameraImage image) {
     if (_disposed || !identical(controller, _controller.value)) return;
-    final value = controller.value;
     final rotation = cameraFrameRotation(
       sensorOrientation: controller.description.sensorOrientation,
-      deviceOrientation:
-          value.lockedCaptureOrientation ?? value.deviceOrientation,
+      displayRotation: _displayRotation,
       lensDirection: controller.description.lensDirection,
     );
     final GrayFrame? frame;
