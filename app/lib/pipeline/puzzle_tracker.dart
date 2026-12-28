@@ -73,6 +73,8 @@ class TrackerConfig {
     this.maxConflicts = 6,
     this.conflictFramesToUnlock = 3,
     this.turnFramesToSwitch = 3,
+    this.orientationLockFrames = 3,
+    this.orientationCheckEvery = 15,
   });
 
   /// Looks kept for voting.
@@ -109,6 +111,15 @@ class TrackerConfig {
   /// Frames in a row on which the recognizer must see the page turned the
   /// same way before the order carried over from earlier frames is changed.
   final int turnFramesToSwitch;
+
+  /// Frames in a row on which the recognizer, searching all four
+  /// orientations, must find the page upright in the carried order before
+  /// it is told the orientation instead of asked.
+  final int orientationLockFrames;
+
+  /// While the orientation is locked, the recognizer is still asked on
+  /// every this-many-th frame, so a lock that has gone wrong is noticed.
+  final int orientationCheckEvery;
 }
 
 class _Look {
@@ -161,6 +172,8 @@ class PuzzleTracker {
   int _lastSupport = 0;
   int _turnWanted = 0;
   int _turnRun = 0;
+  int _uprightRun = 0;
+  int _sinceOrientationCheck = 0;
   int _conflictRun = 0;
   int _lookCounter = 0;
   String? _lastAttempt;
@@ -177,6 +190,8 @@ class PuzzleTracker {
     _pose = null;
     _lastSupport = 0;
     _turnRun = 0;
+    _uprightRun = 0;
+    _sinceOrientationCheck = 0;
     _conflictRun = 0;
     _lookCounter = 0;
     _lastAttempt = null;
@@ -209,6 +224,22 @@ class PuzzleTracker {
     return best;
   }
 
+  /// Whether the next frame may be read in the carried order without the
+  /// recognizer searching the four orientations again.
+  ///
+  /// Only while the grid is followed from frame to frame, the recognizer
+  /// has confirmed the order on the last few frames it was asked, nothing
+  /// contradicts the accepted puzzle, and the periodic re-check is not due.
+  bool trustOrientation(int timeMicros) =>
+      _pose != null &&
+      timeMicros - _poseTime <= _followMicros &&
+      _uprightRun >= config.orientationLockFrames &&
+      _sinceOrientationCheck < config.orientationCheckEvery - 1 &&
+      _conflictRun == 0;
+
+  /// Two frames further apart than this are not the grid being followed.
+  static const int _followMicros = 150000;
+
   ScanSnapshot update(FrameReading? reading, int timeMicros) {
     _looks.removeWhere((l) => timeMicros - l.time > config.maxLookAgeMicros);
     final accepted = _accepted;
@@ -218,6 +249,7 @@ class PuzzleTracker {
     }
 
     if (reading == null) {
+      _uprightRun = 0;
       if (_accepted != null &&
           timeMicros - _lastSupport <= config.holdMicros &&
           _conflictRun == 0) {
@@ -226,6 +258,10 @@ class PuzzleTracker {
       return const ScanSnapshot.searching();
     }
 
+    // Agreement from before a gap says nothing about the grid seen now.
+    if (_pose == null || timeMicros - _poseTime > _followMicros) {
+      _uprightRun = 0;
+    }
     reading = _upright(reading, timeMicros);
     _lookCounter++;
     _looks.add(_Look(reading.digits, reading.confidences, timeMicros));
@@ -291,6 +327,12 @@ class PuzzleTracker {
   /// of one frame can be wrong, most easily on a grid with few digits.
   FrameReading _upright(FrameReading reading, int timeMicros) {
     final turns = reading.quarterTurns & 3;
+    if (reading.orientationChecked) {
+      _sinceOrientationCheck = 0;
+      _uprightRun = turns == 0 ? _uprightRun + 1 : 0;
+    } else {
+      _sinceOrientationCheck++;
+    }
     if (turns == 0) {
       _turnRun = 0;
       return reading;
@@ -323,7 +365,7 @@ class PuzzleTracker {
   List<Point2> _smooth(List<Point2> corners, int timeMicros) {
     final previous = _pose;
     var out = corners;
-    if (previous != null && timeMicros - _poseTime <= 150000) {
+    if (previous != null && timeMicros - _poseTime <= _followMicros) {
       final side = math.sqrt(
         math.pow(corners[1].x - corners[0].x, 2) +
             math.pow(corners[1].y - corners[0].y, 2),

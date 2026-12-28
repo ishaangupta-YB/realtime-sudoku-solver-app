@@ -26,6 +26,7 @@ class FrameProcessor {
       detection,
       look: tracker.nextLook,
       quarterTurns: tracker.turnsFor(detection.corners, timeMicros),
+      trustOrientation: tracker.trustOrientation(timeMicros),
     );
     return tracker.update(reading, timeMicros);
   }
