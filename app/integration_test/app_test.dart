@@ -163,12 +163,18 @@ void main() {
     // Sample image.
     // Time from the first look at the picture to the solution.
     final imageClock = Stopwatch();
-    int? firstLook, solvedAt;
+    int? solvedAt;
     void time() {
       final phase = pipeline.snapshot.value.phase;
-      if (phase == ScanPhase.searching) return;
+      if (phase == ScanPhase.searching) {
+        // The switch of source; what came before was the video.
+        imageClock
+          ..stop()
+          ..reset();
+        solvedAt = null;
+        return;
+      }
       if (!imageClock.isRunning) imageClock.start();
-      firstLook ??= imageClock.elapsedMicroseconds;
       if (phase == ScanPhase.solved) {
         solvedAt ??= imageClock.elapsedMicroseconds;
       }
@@ -176,6 +182,7 @@ void main() {
 
     pipeline.snapshot.addListener(time);
     await choose(tester, SourceKind.sampleImage);
+    await wait(tester, const Duration(milliseconds: 200));
     for (var i = 0; i < 100 && solvedAt == null; i++) {
       await wait(tester, const Duration(milliseconds: 50));
     }
