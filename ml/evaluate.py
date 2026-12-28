@@ -9,8 +9,11 @@ import time
 import cv2
 import numpy as np
 
+import make_real_dataset
+
 from export import ASSET
 from fetch_data import DATA
+from preprocess import extract_cells
 from train import RUNS
 
 
@@ -58,11 +61,53 @@ def evaluate(net, name):
     }
 
 
+def read_grid(net, warped):
+    """What DigitRecognizer.recognize does: (81 digits, 81 confidences,
+    quarter turns that bring the grid upright)."""
+    crops, found = extract_cells(warped)
+    digits, confidence, turns = np.zeros(81, np.int64), np.ones(81), 0
+    best = -np.inf
+    for candidate in range(4 if found.any() else 0):
+        classes, sure = predict(net, np.rot90(crops[found], candidate, axes=(1, 2)).copy())
+        score = np.log(sure).sum()
+        if score > best:
+            best, turns = score, candidate
+            digits[found], confidence[found] = classes, sure
+    return digits, confidence, turns
+
+
+def evaluate_photos(net):
+    """The validation photos of make_real_dataset.py, whole pipeline after
+    the grid detector."""
+    wrong = sure_wrong = full = grids = turned_wrong = 0
+    for path in make_real_dataset.photos()[1]:
+        warp = make_real_dataset.WARPS / f"{path.stem}.png"
+        if not warp.exists():
+            continue
+        digits, confidence, turns = read_grid(net, cv2.imread(str(warp), cv2.IMREAD_GRAYSCALE))
+        errors = digits != make_real_dataset.labels_in_frame(path.stem)
+        grids += 1
+        wrong += int(errors.sum())
+        sure_wrong += int((errors & (confidence >= 0.9)).sum())
+        full += not errors.any()
+        turned_wrong += turns != make_real_dataset.TURNS.get(path.stem, 0)
+    return {
+        "grids": grids,
+        "cells": grids * 81,
+        "wrong_cells": wrong,
+        "wrong_with_confidence_at_least_0.9": sure_wrong,
+        "grids_fully_correct": full,
+        "orientation_wrong": turned_wrong,
+    }
+
+
 def main():
     net = cv2.dnn.readNetFromONNX(str(ASSET))
     metrics = {"opencv": cv2.__version__}
     for name in sys.argv[1:] or ["test_printed", "test_handwritten"]:
         metrics[name] = evaluate(net, name)
+    if len(sys.argv) == 1:
+        metrics["real_val_photos"] = evaluate_photos(net)
 
     blob = np.random.default_rng(0).random((81, 1, 28, 28), np.float32)
     net.setInput(blob)
