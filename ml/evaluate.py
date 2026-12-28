@@ -80,9 +80,9 @@ def evaluate_photos(net):
     """The validation photos of make_real_dataset.py, whole pipeline after
     the grid detector."""
     wrong = sure_wrong = full = grids = turned_wrong = 0
-    for index, path in enumerate(make_real_dataset.photos()):
+    for path in make_real_dataset.photos()[1]:
         warp = make_real_dataset.WARPS / f"{path.stem}.png"
-        if index % make_real_dataset.VAL_EVERY or not warp.exists():
+        if not warp.exists():
             continue
         digits, confidence, turns = read_grid(net, cv2.imread(str(warp), cv2.IMREAD_GRAYSCALE))
         errors = digits != make_real_dataset.labels_in_frame(path.stem)
