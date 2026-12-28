@@ -148,32 +148,36 @@ notarization acceptance of it were not tested.
 
 ## Measured results
 
-> To be refreshed from [docs/handoff/3A.md](docs/handoff/3A.md). The
-> numbers below are from [docs/handoff/2.md](docs/handoff/2.md), measured
-> before the Phase 3A accuracy and latency work.
+Full detail: [docs/handoff/3A.md](docs/handoff/3A.md) (accuracy, macOS
+latency) and [docs/handoff/3C.md](docs/handoff/3C.md) (Android emulator).
 
 Apple M4 Pro virtual machine, macOS, profile build, bundled sample video
 (1280 x 720, 30 fps), 10 s:
 
 | | |
 | --- | --- |
-| Frames processed | 29.8 per second, 0 dropped |
-| UI frames | 59.9 per second |
-| Latency, frame received to result ready to draw | p50 22.4 ms, p95 25.2 ms, max 27.6 ms |
-| Sample video | 347 of 352 results solved, 0 wrong (the 5 are the looks before the first solution) |
-| Sample image, first look to solution | 0.51 s |
+| Frames processed | 29.5 per second, 3 dropped |
+| Latency, frame received to result ready to draw | p50 16.7 ms, p95 20.7 ms, max 25.5 ms |
+| Sample video | 343 of 348 results solved, 0 wrong (the 5 are the looks before the first solution) |
 
-40 labelled photos (`fixtures/images/`), every displayed digit compared
-with the labels:
+40 labelled photos (`fixtures/images/`), never used for training, run with
+`cd app && flutter test benchmark/fixtures_benchmark.dart`:
 
 | | |
 | --- | --- |
-| Solved correctly | 35 |
+| Grids detected | 39 of 40 |
+| Cells read correctly (one look per detected grid) | 3,159 of 3,159 |
+| Solved correctly | 38 |
 | Shown wrong | 0 |
-| Not solved (nothing shown) | 5 |
+| Not solved (nothing shown) | 2 |
 
-Zero wrong on these photos is a measurement, not a guarantee; see the
-known gaps in handoff 2. No numbers exist for Android.
+Zero wrong on these photos is a measurement, not a guarantee: a digit
+misread the same way in most frames with high confidence, leaving a
+different uniquely solvable puzzle, would be shown.
+
+Android, x86_64 emulator (Android 15, KVM, software graphics), debug
+build: the app runs and solves, 34 of 40 photos solved, 0 wrong; sample
+video latency p50 289 ms. These are emulator numbers, not phone numbers.
 
 ## What was and was not tested
 
@@ -200,9 +204,12 @@ Not tested:
   camera path is covered only by tests with a fake camera platform, so
   permission prompts, autofocus, motion blur, rolling shutter and real
   lighting are unverified.
-- **Running on Android at all.** No device and no emulator were
-  available: the APK was built and inspected, never started. Whether R8
-  keeps everything the app needs at run time is therefore unverified.
+- **A physical Android phone.** The app was run only on an x86_64
+  emulator (launch, camera permission, virtual camera pointed at a
+  puzzle, samples, background and resume; see handoff 3C). The arm64 APK
+  was built and inspected, never started, and there are no phone frame
+  rate or latency numbers. Front camera, the system file picker and
+  rotation with a real accelerometer are unverified.
 - macOS on Intel, Developer ID signing, notarization, the hardened
   runtime with a real team, and Gatekeeper on a downloaded copy.
 - Puzzles other than the 40 photos and the generated sample: handwritten
