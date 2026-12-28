@@ -20,7 +20,7 @@ python3.12 -m venv .venv && .venv/bin/pip install -r requirements.txt
 | --- | --- |
 | `preprocess.py` | Reference cell extraction. `cell_extractor.dart` is its port and is tested byte for byte against it. |
 | `synth.py` | Renders a sudoku page and simulates photographing it. |
-| `make_real_dataset.py` | Rectifies the `v2_train` photos with the app's `GridDetector` and extracts their cells. Never reads `v2_test`, the benchmark in `fixtures/images/`. |
+| `make_real_dataset.py` | Rectifies the `v2_train` photos with the app's `GridDetector` and extracts their cells. Drops every photo whose puzzle is in `v2_test`, the benchmark in `fixtures/images/`, and never opens a `v2_test` photo. |
 | `fonts_manifest.txt` | Fonts used, split into `train` and `heldout`. |
 
 ## Third-party data
@@ -33,4 +33,5 @@ Nothing downloaded is committed. `fetch_data.py` pins the sources:
   Creative Commons Attribution-Share Alike 3.0.
 - Real photos: the Sudoku Dataset by Baptiste Wicht,
   github.com/wichtounet/sudoku_dataset at the commit in `fetch_data.py`,
-  CC-BY-4.0. Only the `v2_train` split is used for training and validation.
+  CC-BY-4.0. Only `v2_train` photos are used for training and validation, and only
+  those whose puzzle is not in the benchmark split.
