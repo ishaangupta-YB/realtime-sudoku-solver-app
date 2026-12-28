@@ -308,6 +308,89 @@ void main() {
     _expectShowsSolutionOf(s, a);
   });
 
+  group('orientation lock', () {
+    FrameReading told(Uint8List digits) => FrameReading(
+      corners: _square,
+      digits: digits,
+      confidences: Float32List(81)..fillRange(0, 81, 0.99),
+      orientationChecked: false,
+    );
+
+    test('the recognizer is asked until it has agreed three times', () {
+      final t = PuzzleTracker();
+      expect(t.trustOrientation(0), isFalse);
+      for (var i = 0; i < 3; i++) {
+        expect(t.trustOrientation(i * _frame), isFalse, reason: 'frame $i');
+        t.update(_reading(a), i * _frame);
+      }
+      expect(t.trustOrientation(3 * _frame), isTrue);
+    });
+
+    test('it is asked again every fifteenth frame', () {
+      final t = PuzzleTracker();
+      var asked = 0;
+      for (var i = 0; i < 48; i++) {
+        final trusted = t.trustOrientation(i * _frame);
+        if (!trusted) asked++;
+        t.update(trusted ? told(a) : _reading(a), i * _frame);
+      }
+      // Frames 0..2, then one in fifteen.
+      expect(asked, 6);
+    });
+
+    test('a turn seen on a check is not trusted away', () {
+      final t = PuzzleTracker();
+      for (var i = 0; i < 4; i++) {
+        t.update(_reading(a), i * _frame);
+      }
+      expect(t.trustOrientation(4 * _frame), isTrue);
+      final sideways = FrameReading(
+        corners: _square,
+        digits: a,
+        confidences: Float32List(81)..fillRange(0, 81, 0.99),
+        quarterTurns: 1,
+      );
+      t.update(sideways, 4 * _frame);
+      expect(t.trustOrientation(5 * _frame), isFalse);
+    });
+
+    test('losing the grid ends the lock', () {
+      final t = PuzzleTracker();
+      for (var i = 0; i < 4; i++) {
+        t.update(_reading(a), i * _frame);
+      }
+      t.update(null, 4 * _frame);
+      expect(t.trustOrientation(5 * _frame), isFalse);
+    });
+
+    test('a gap between frames ends the lock', () {
+      final t = PuzzleTracker();
+      for (var i = 0; i < 4; i++) {
+        t.update(_reading(a), i * _frame);
+      }
+      expect(t.trustOrientation(3 * _frame + 200000), isFalse);
+    });
+
+    test('frames that contradict the shown puzzle end the lock', () {
+      final t = PuzzleTracker();
+      for (var i = 0; i < 8; i++) {
+        t.update(_reading(a), i * _frame);
+      }
+      expect(t.trustOrientation(8 * _frame), isTrue);
+      t.update(told(b), 8 * _frame);
+      expect(t.trustOrientation(9 * _frame), isFalse);
+    });
+
+    test('reset ends the lock', () {
+      final t = PuzzleTracker();
+      for (var i = 0; i < 4; i++) {
+        t.update(_reading(a), i * _frame);
+      }
+      t.reset();
+      expect(t.trustOrientation(4 * _frame), isFalse);
+    });
+  });
+
   test('cells filled in after the puzzle was solved are not drawn over', () {
     final t = PuzzleTracker();
     for (var i = 0; i < 6; i++) {
