@@ -1,0 +1,9 @@
+.DS_Store
+.dart_tool/
+build/
+.idea/
+*.iml
+__pycache__/
+.venv/
+ml/data/
+ml/runs/

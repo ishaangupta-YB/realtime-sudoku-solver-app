@@ -1,0 +1,35 @@
+name: sudoku_ar
+description: Real-time AR sudoku solver for Android and macOS.
+publish_to: none
+version: 0.1.0+1
+
+environment:
+  sdk: ^3.14.0
+
+dependencies:
+  flutter:
+    sdk: flutter
+  material_ui: ^1.1.0
+  camera: ^0.12.2
+  camera_desktop: ^3.1.0
+  opencv_dart: ^2.3.3
+  sudoku_solver:
+    path: ../packages/sudoku_solver
+  sudoku_vision:
+    path: ../packages/sudoku_vision
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^6.0.0
+
+flutter:
+  uses-material-design: true
+
+hooks:
+  user_defines:
+    dartcv4:
+      include_modules:
+        - imgproc
+        - imgcodecs
+        - dnn
