@@ -42,6 +42,18 @@ List<GridFixture> loadFixtures() {
   ];
 }
 
+/// [grid] turned counter-clockwise by [turns] quarter turns.
+List<T> turned<T>(List<T> grid, int turns) {
+  var out = grid;
+  for (var t = 0; t < turns; t++) {
+    out = [
+      for (var row = 0; row < 9; row++)
+        for (var col = 0; col < 9; col++) out[col * 9 + 8 - row],
+    ];
+  }
+  return out;
+}
+
 Uint8List loadModel() => File('assets/digits.onnx').readAsBytesSync();
 
 Uint8List _gray(String path) {

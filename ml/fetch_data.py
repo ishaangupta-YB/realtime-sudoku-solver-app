@@ -7,12 +7,15 @@ through torchvision.
 
 import pathlib
 import sys
+import subprocess
 import urllib.parse
 import urllib.request
 
 from torchvision.datasets import MNIST
 
 GOOGLE_FONTS_COMMIT = "d50d12f162efc7bde4ce60f64b03949c56c9f317"
+SUDOKU_DATASET = "https://github.com/wichtounet/sudoku_dataset"
+SUDOKU_DATASET_COMMIT = "0db6de036b80b4e8e4574abe6e15026331bd5c2c"
 ROOT = pathlib.Path(__file__).parent
 DATA = ROOT / "data"
 
@@ -46,6 +49,10 @@ def main():
             print(f"failed {path}: {error}", file=sys.stderr)
     MNIST(DATA / "mnist", train=True, download=True)
     MNIST(DATA / "mnist", train=False, download=True)
+    photos = DATA / "sudoku_dataset"
+    if not photos.exists():
+        subprocess.run(["git", "clone", "--quiet", SUDOKU_DATASET, str(photos)], check=True)
+    subprocess.run(["git", "checkout", "--quiet", SUDOKU_DATASET_COMMIT], cwd=photos, check=True)
     if missing:
         sys.exit(f"{missing} fonts failed to download")
     print("data ready")
