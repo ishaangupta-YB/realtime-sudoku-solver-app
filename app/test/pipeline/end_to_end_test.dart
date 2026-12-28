@@ -20,10 +20,20 @@ const _frameMicros = 33333;
 const _unsolved = {
   // Not found by the grid detector (handoff 1B).
   'wichtounet_image34',
-  // Read with too many wrong cells to settle on a puzzle.
-  'wichtounet_image1024',
+  // Digits the looks cannot read surely (4 in image25, 1 in each of the
+  // others; handoff 1C), and the puzzle has more than one solution
+  // without them.
   'wichtounet_image25',
+  'wichtounet_image35',
+  'wichtounet_image39',
+  'wichtounet_image73',
 };
+
+/// Photos that show the page turned: the number of counter-clockwise
+/// quarter turns that bring it upright. The fixture's cells describe the
+/// upright puzzle and its corners are in the order of the image, so the
+/// puzzle's own top-left corner is this many places further on.
+const _pageTurns = {'wichtounet_image1024': 1};
 
 Uint8List _cells(String s) =>
     Uint8List.fromList([for (final c in s.codeUnits) c - 48]);
@@ -66,6 +76,10 @@ void main() {
     for (final fixture in loadFixtures()) {
       final frame = fixture.load();
       final expected = _expected(fixture.cells);
+      final turns = _pageTurns[fixture.name] ?? 0;
+      final corners = [
+        for (var i = 0; i < 4; i++) fixture.corners[(i + turns) & 3],
+      ];
       pipeline.reset();
       var shown = false, bad = false, dropouts = 0;
       for (var i = 0; i < 45; i++) {
@@ -79,7 +93,7 @@ void main() {
         expect(verifySolution(s.givens!, s.solution!), isTrue);
         if (!_same(s.displayedDigits, expected)) bad = true;
         expect(
-          _registrationError(s.corners!, fixture.corners),
+          _registrationError(s.corners!, corners),
           lessThan(0.2),
           reason: '${fixture.name} frame $i',
         );
