@@ -13,6 +13,7 @@ import json
 import os
 import pathlib
 import subprocess
+import sys
 
 import cv2
 import numpy as np
@@ -23,9 +24,12 @@ from preprocess import WARPED, extract_cells
 DATASET = DATA / "sudoku_dataset"
 WARPS = DATA / "real" / "train_warps"
 PACKAGE = ROOT.parent / "packages" / "sudoku_vision"
-VARIANTS = 24  # re-rectifications per training photo, besides the detector's
+VARIANTS = 48  # re-rectifications per training photo, besides the detector's
+VAL_VARIANTS = 20  # degraded re-rectifications per validation photo
+HARD_SHARE = 0.6  # of the variants, photographed badly: see degrade()
 VAL_EVERY = 5  # every 5th puzzle is validation, not training
 SEED = 5_000_000
+VAL_SEED = 6_000_000
 
 # Photos taken with the page turned: quarter turns counter-clockwise that
 # bring the rectified grid upright. The labels describe the upright puzzle.
@@ -85,8 +89,39 @@ def rectify():
     )
 
 
-def variant(rng, photo, corners):
-    """The photo rectified again with slightly different corners and focus."""
+def degrade(rng, warped):
+    """A rectified grid as a worse camera would have given it: fewer pixels
+    on the page, out of focus, shaken, and with ink barely darker than paper.
+    """
+    if rng.random() < 0.5:  # the page is small in the frame
+        side = int(WARPED * rng.uniform(0.3, 0.9))
+        small = cv2.resize(warped, (side, side), interpolation=cv2.INTER_AREA)
+        warped = cv2.resize(small, (WARPED, WARPED), interpolation=cv2.INTER_LINEAR)
+    if rng.random() < 0.7:
+        warped = cv2.GaussianBlur(warped, (0, 0), rng.uniform(0.6, 2.8))
+    if rng.random() < 0.2:
+        length = int(rng.integers(3, 9))
+        kernel = np.zeros((length, length), np.float32)
+        if rng.random() < 0.5:
+            kernel[length // 2, :] = 1 / length
+        else:
+            kernel[:, length // 2] = 1 / length
+        warped = cv2.filter2D(warped, -1, kernel, borderType=cv2.BORDER_REPLICATE)
+    if rng.random() < 0.6:  # washed out: everything pulled towards the paper
+        paper = float(np.percentile(warped, 75))
+        warped = paper + (warped - paper) * rng.uniform(0.25, 0.8)
+    warped = warped * rng.uniform(0.5, 1.0) + rng.normal(0, rng.uniform(0, 6), warped.shape)
+    warped = np.clip(warped, 0, 255).astype(np.uint8)
+    if rng.random() < 0.4:
+        quality = int(rng.integers(25, 91))
+        _, encoded = cv2.imencode(".jpg", warped, [cv2.IMWRITE_JPEG_QUALITY, quality])
+        warped = cv2.imdecode(encoded, cv2.IMREAD_GRAYSCALE)
+    return warped
+
+
+def variant(rng, photo, corners, hard=False):
+    """The photo rectified again with slightly different corners and focus,
+    or, when `hard`, put through degrade()."""
     side = np.linalg.norm(corners - np.roll(corners, -1, axis=0), axis=1).mean()
     moved = corners + np.clip(rng.normal(0, 0.004, (4, 2)), -0.012, 0.012) * side
     target = np.float32([[0, 0], [WARPED, 0], [WARPED, WARPED], [0, WARPED]])
@@ -94,6 +129,8 @@ def variant(rng, photo, corners):
     warped = cv2.warpPerspective(
         photo, matrix, (WARPED, WARPED), flags=cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE
     ).astype(np.float32)
+    if hard:
+        return degrade(rng, warped)
     if rng.random() < 0.5:
         warped = cv2.GaussianBlur(warped, (0, 0), rng.uniform(0.3, 1.6))
     warped = warped * rng.uniform(0.7, 1.0) + rng.normal(0, rng.uniform(0, 5), warped.shape)
@@ -119,13 +156,22 @@ def save(split, results):
 
 
 def main():
-    rectify()
+    if "--keep-warps" not in sys.argv:
+        rectify()
     detected = json.loads((WARPS / "corners.json").read_text())
     train_photos, val_photos = photos()
-    train, val = [], []
-    for path in val_photos:
-        if detected.get(path.stem) is not None:
-            val.append(cells(cv2.imread(str(WARPS / f"{path.stem}.png"), cv2.IMREAD_GRAYSCALE), path.stem))
+    train, val, val_hard = [], [], []
+    for index, path in enumerate(val_photos):
+        name = path.stem
+        if detected.get(name) is None:
+            continue
+        val.append(cells(cv2.imread(str(WARPS / f"{name}.png"), cv2.IMREAD_GRAYSCALE), name))
+        photo = cv2.imread(str(path), cv2.IMREAD_GRAYSCALE)
+        rng = np.random.default_rng(VAL_SEED + index)
+        corners = np.float32(detected[name])
+        val_hard.extend(
+            cells(variant(rng, photo, corners, hard=True), name) for _ in range(VAL_VARIANTS)
+        )
     for index, path in enumerate(train_photos):
         name = path.stem
         if detected.get(name) is None:
@@ -135,10 +181,14 @@ def main():
         photo = cv2.imread(str(path), cv2.IMREAD_GRAYSCALE)
         rng = np.random.default_rng(SEED + index)
         corners = np.float32(detected[name])
-        train.extend(cells(variant(rng, photo, corners), name) for _ in range(VARIANTS))
+        train.extend(
+            cells(variant(rng, photo, corners, hard=rng.random() < HARD_SHARE), name)
+            for _ in range(VARIANTS)
+        )
     (DATA / "cells").mkdir(parents=True, exist_ok=True)
     save("real_train", train)
     save("real_val", val)
+    save("real_val_hard", val_hard)
 
 
 if __name__ == "__main__":
