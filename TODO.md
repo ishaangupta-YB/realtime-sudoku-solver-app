@@ -20,10 +20,10 @@ Tick an item only when it is merged-ready with tests passing.
 
 ## Phase 1B: grid detection (`packages/sudoku_vision/lib/src/grid/`, `fixtures/`)
 
-- [ ] `GridDetector` implementation: locate grid, order corners, warp
-- [ ] Labelled fixture photos with licences
-- [ ] Tests on fixtures: corner error and detection rate, plus no-grid frames
-- [ ] Measured per-frame time in the handoff note
+- [x] `GridDetector` implementation: locate grid, order corners, warp
+- [x] Labelled fixture photos with licences
+- [x] Tests on fixtures: corner error and detection rate, plus no-grid frames
+- [x] Measured per-frame time in the handoff note
 
 ## Phase 1C: digit recognition (`ml/`, `packages/sudoku_vision/lib/src/digits/`, `packages/sudoku_vision/assets/`)
 
