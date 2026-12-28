@@ -325,6 +325,21 @@ void main() {
     _expectShowsSolutionOf(s, filled);
   });
 
+  test('a faint entry is not drawn over either', () {
+    final t = PuzzleTracker();
+    for (var i = 0; i < 6; i++) {
+      t.update(_reading(a), i * _frame);
+    }
+    // Seen in every look, read surely in none.
+    final filled = Uint8List.fromList(a)..[2] = solveSudoku(a).solution![2];
+    late ScanSnapshot s;
+    for (var i = 6; i < 30; i++) {
+      s = t.update(_reading(filled, unsure: {2: 0.6}), i * _frame);
+      expect(s.phase, ScanPhase.solved);
+    }
+    _expectShowsSolutionOf(s, filled);
+  });
+
   test('reset forgets everything', () {
     final t = PuzzleTracker();
     for (var i = 0; i < 6; i++) {
