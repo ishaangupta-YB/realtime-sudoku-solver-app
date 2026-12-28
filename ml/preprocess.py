@@ -99,20 +99,32 @@ def extract_cells(warped):
         row, col = divmod(cell, 9)
         x0, y0, w, h, _ = (int(v) for v in stats[main[cell]])
         x1, y1 = x0 + w, y0 + h
-        # Pull in broken-off pieces of the same glyph.
-        left = max(x0 - FRAGMENT_MARGIN, col * CELL + CELL_INSET)
-        top = max(y0 - FRAGMENT_MARGIN, row * CELL + CELL_INSET)
-        right = min(x1 + FRAGMENT_MARGIN, (col + 1) * CELL - CELL_INSET)
-        bottom = min(y1 + FRAGMENT_MARGIN, (row + 1) * CELL - CELL_INSET)
+        # Pull in broken-off pieces of the same glyph: anything inside the
+        # cell that lies within FRAGMENT_MARGIN of what is already chosen.
+        left, right = col * CELL + CELL_INSET, (col + 1) * CELL - CELL_INSET
+        top, bottom = row * CELL + CELL_INSET, (row + 1) * CELL - CELL_INSET
         chosen = [main[cell]]
-        for label in per_cell[cell]:
-            if label == main[cell]:
-                continue
-            x, y, w, h, _ = (int(v) for v in stats[label])
-            if x >= left and y >= top and x + w <= right and y + h <= bottom:
-                chosen.append(label)
-                x0, y0 = min(x0, x), min(y0, y)
-                x1, y1 = max(x1, x + w), max(y1, y + h)
+        grew = True
+        while grew:
+            grew = False
+            for label in per_cell[cell]:
+                if label in chosen:
+                    continue
+                x, y, w, h, _ = (int(v) for v in stats[label])
+                if (
+                    x >= left
+                    and y >= top
+                    and x + w <= right
+                    and y + h <= bottom
+                    and x <= x1 + FRAGMENT_MARGIN
+                    and x + w >= x0 - FRAGMENT_MARGIN
+                    and y <= y1 + FRAGMENT_MARGIN
+                    and y + h >= y0 - FRAGMENT_MARGIN
+                ):
+                    chosen.append(label)
+                    grew = True
+                    x0, y0 = min(x0, x), min(y0, y)
+                    x1, y1 = max(x1, x + w), max(y1, y + h)
         region = labels[y0:y1, x0:x1]
         glyph = (np.isin(region, chosen) * 255).astype(np.uint8)
         crops[cell] = fit_to_input(glyph)
