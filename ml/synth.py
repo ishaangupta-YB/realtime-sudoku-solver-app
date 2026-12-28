@@ -210,7 +210,7 @@ def photograph(rng, canvas, corners):
     photo *= light * rng.uniform(0.6, 1.0)
 
     relative = side / WARPED
-    sigma = rng.uniform(0, 1.3) * max(relative, 0.6) if rng.random() < 0.8 else 0
+    sigma = rng.uniform(0, 1.9) * max(relative, 0.6) if rng.random() < 0.8 else 0
     if sigma > 0.25:
         photo = cv2.GaussianBlur(photo, (0, 0), sigma)
     if rng.random() < 0.15:  # motion blur
@@ -221,6 +221,9 @@ def photograph(rng, canvas, corners):
         else:
             kernel[:, length // 2] = 1 / length
         photo = cv2.filter2D(photo, -1, kernel)
+    if rng.random() < 0.3:  # washed out: ink barely darker than the paper
+        paper_level = float(np.percentile(photo, 75))
+        photo = paper_level + (photo - paper_level) * rng.uniform(0.25, 0.8)
     photo += rng.normal(0, rng.uniform(0, 7), photo.shape)
     photo = np.clip(photo, 0, 255).astype(np.uint8)
     if rng.random() < 0.5:
