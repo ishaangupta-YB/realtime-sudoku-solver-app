@@ -41,7 +41,7 @@ class ClassicalGridDetector implements GridDetector {
   ];
 
   static const double _minAreaFraction = 0.08;
-  static const int _candidatesPerPass = 6;
+  static const int _candidatesPerPass = 12;
   static const double _minHullFill = 0.85;
   static const double _minSideRatio = 0.45;
   static const double _minOppositeRatio = 0.6;
