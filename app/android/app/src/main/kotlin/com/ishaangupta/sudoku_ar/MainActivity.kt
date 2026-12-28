@@ -1,5 +1,6 @@
 package com.ishaangupta.sudoku_ar
 
+import android.media.MediaMetadataRetriever
 import android.os.Build
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
@@ -22,5 +23,27 @@ class MainActivity : FlutterActivity() {
                     result.notImplemented()
                 }
             }
+        MethodChannel(
+            flutterEngine.dartExecutor.binaryMessenger,
+            "sudoku_ar/media"
+        ).setMethodCallHandler { call, result ->
+            if (call.method == "videoRotation") {
+                val retriever = MediaMetadataRetriever()
+                try {
+                    retriever.setDataSource(call.arguments as String)
+                    result.success(
+                        retriever.extractMetadata(
+                            MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION
+                        )?.toIntOrNull()
+                    )
+                } catch (e: RuntimeException) {
+                    result.success(null)
+                } finally {
+                    retriever.release()
+                }
+            } else {
+                result.notImplemented()
+            }
+        }
     }
 }

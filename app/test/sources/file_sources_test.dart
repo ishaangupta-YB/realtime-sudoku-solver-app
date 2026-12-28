@@ -171,6 +171,52 @@ void main() {
       expect(frame.luma[140 * 120 + 60], lessThan(50));
     });
 
+    test('uses the rotation the platform reports, once', () async {
+      for (final (path, size) in [
+        ('test/fixtures/rotated_90.mp4', const Size(120, 160)),
+        (_video, null),
+      ]) {
+        final plain = VideoFileFrameSource(
+          path,
+          loop: false,
+          realTime: false,
+          metadataRotation: (_) async => 0,
+        );
+        addTearDown(plain.dispose);
+        final source = VideoFileFrameSource(
+          path,
+          loop: false,
+          realTime: false,
+          metadataRotation: (_) async => 90,
+        );
+        addTearDown(source.dispose);
+        await plain.start();
+        await source.start();
+        final unrotated = plain.frameSize.value!;
+        expect(
+          source.frameSize.value,
+          size ?? Size(unrotated.height, unrotated.width),
+        );
+      }
+    });
+
+    test('falls back to the decoder when the platform cannot say', () async {
+      for (final VideoRotationReader reader in [
+        (_) async => null,
+        (_) async => throw StateError('no channel'),
+      ]) {
+        final source = VideoFileFrameSource(
+          'test/fixtures/rotated_90.mp4',
+          loop: false,
+          realTime: false,
+          metadataRotation: reader,
+        );
+        addTearDown(source.dispose);
+        await source.start();
+        expect(source.frameSize.value, const Size(120, 160));
+      }
+    });
+
     test('maps rotation metadata to a rotate code', () {
       expect(videoRotateCode(0), isNull);
       expect(videoRotateCode(90), cv.ROTATE_90_CLOCKWISE);

@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:opencv_dart/opencv_dart.dart' as cv;
 import 'package:sudoku_vision/sudoku_vision.dart';
@@ -21,6 +22,15 @@ int? videoRotateCode(double degrees) {
   };
 }
 
+/// Reads the clockwise rotation, in degrees, stored in a video's metadata.
+typedef VideoRotationReader = Future<int?> Function(String path);
+
+const _mediaChannel = MethodChannel('sudoku_ar/media');
+
+Future<int?> _androidVideoRotation(String path) {
+  return _mediaChannel.invokeMethod<int>('videoRotation', path);
+}
+
 /// Plays a video file as if it were a camera.
 ///
 /// Decoding goes through OpenCV `videoio`, which uses the system decoders:
@@ -32,7 +42,13 @@ class VideoFileFrameSource implements PreviewFrameSource {
     this.loop = true,
     this.realTime = true,
     this.maxDimension = defaultMaxFrameDimension,
-  }) : label = label ?? _baseName(path);
+    VideoRotationReader? metadataRotation,
+  }) : label = label ?? _baseName(path),
+       _readRotation =
+           metadataRotation ??
+           (defaultTargetPlatform == TargetPlatform.android
+               ? _androidVideoRotation
+               : null);
 
   final String path;
 
@@ -48,6 +64,10 @@ class VideoFileFrameSource implements PreviewFrameSource {
   final bool realTime;
 
   final int maxDimension;
+
+  /// Set on Android, where the OpenCV decoder is built for an API level that
+  /// cannot read the rotation tag, so the platform is asked instead.
+  final VideoRotationReader? _readRotation;
 
   final StreamController<GrayFrame> _frames =
       StreamController<GrayFrame>.broadcast();
@@ -120,8 +140,20 @@ class VideoFileFrameSource implements PreviewFrameSource {
       throw const FormatException('Not a readable video');
     }
     // Phones record portrait video as landscape pixels plus a rotation tag.
-    // The Android decoder applies the tag when asked; AVFoundation only
-    // reports it.
+    final reader = _readRotation;
+    if (reader != null) {
+      try {
+        final degrees = await reader(path);
+        if (degrees != null) {
+          capture.set(cv.CAP_PROP_ORIENTATION_AUTO, 0);
+          _rotateCode = videoRotateCode(degrees.toDouble());
+          return capture;
+        }
+      } on Object {
+        // Fall back to what the decoder knows.
+      }
+    }
+    // Some decoders apply the tag when asked; AVFoundation only reports it.
     capture.set(cv.CAP_PROP_ORIENTATION_AUTO, 1);
     _rotateCode = capture.get(cv.CAP_PROP_ORIENTATION_AUTO) == 1
         ? null
