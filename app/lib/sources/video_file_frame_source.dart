@@ -9,6 +9,18 @@ import 'package:sudoku_vision/sudoku_vision.dart';
 import 'decoded_frame.dart';
 import 'preview_frame_source.dart';
 
+/// The OpenCV rotate code that turns a frame upright when a video's metadata
+/// says it is to be shown rotated clockwise by [degrees], or null for none.
+int? videoRotateCode(double degrees) {
+  if (!degrees.isFinite) return null;
+  return switch ((degrees.round() % 360 + 360) % 360) {
+    90 => cv.ROTATE_90_CLOCKWISE,
+    180 => cv.ROTATE_180,
+    270 => cv.ROTATE_90_COUNTERCLOCKWISE,
+    _ => null,
+  };
+}
+
 /// Plays a video file as if it were a camera.
 ///
 /// Decoding goes through OpenCV `videoio`, which uses the system decoders:
@@ -49,6 +61,10 @@ class VideoFileFrameSource implements PreviewFrameSource {
   int _session = 0;
   Future<void>? _playback;
   double _fps = 0;
+
+  /// OpenCV rotate code to apply to each decoded frame, when the decoder
+  /// leaves the rotation stored in the file's metadata to the caller.
+  int? _rotateCode;
 
   @override
   Stream<GrayFrame> get frames => _frames.stream;
@@ -103,6 +119,13 @@ class VideoFileFrameSource implements PreviewFrameSource {
       capture.dispose();
       throw const FormatException('Not a readable video');
     }
+    // Phones record portrait video as landscape pixels plus a rotation tag.
+    // The Android decoder applies the tag when asked; AVFoundation only
+    // reports it.
+    capture.set(cv.CAP_PROP_ORIENTATION_AUTO, 1);
+    _rotateCode = capture.get(cv.CAP_PROP_ORIENTATION_AUTO) == 1
+        ? null
+        : videoRotateCode(capture.get(cv.CAP_PROP_ORIENTATION_META));
     return capture;
   }
 
@@ -111,7 +134,14 @@ class VideoFileFrameSource implements PreviewFrameSource {
     final (ok, mat) = await capture.readAsync();
     try {
       if (!ok || mat.isEmpty) return null;
-      return decodeMat(mat, maxDimension: maxDimension);
+      final code = _rotateCode;
+      if (code == null) return decodeMat(mat, maxDimension: maxDimension);
+      final upright = cv.rotate(mat, code);
+      try {
+        return decodeMat(upright, maxDimension: maxDimension);
+      } finally {
+        upright.dispose();
+      }
     } finally {
       mat.dispose();
     }
