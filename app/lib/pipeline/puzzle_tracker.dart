@@ -1,0 +1,407 @@
+import 'dart:math' as math;
+import 'dart:typed_data';
+
+import 'package:sudoku_solver/sudoku_solver.dart';
+import 'package:sudoku_vision/sudoku_vision.dart';
+
+import 'frame_analyzer.dart';
+
+enum ScanPhase {
+  /// No grid in view.
+  searching,
+
+  /// A grid is in view and its cells are being read.
+  reading,
+
+  /// A verified solution is being shown.
+  solved,
+}
+
+/// What the overlay shows for one frame. Plain data; crosses isolates.
+class ScanSnapshot {
+  const ScanSnapshot({
+    required this.phase,
+    this.corners,
+    this.givens,
+    this.solution,
+    this.looks = 0,
+  });
+
+  const ScanSnapshot.searching() : this(phase: ScanPhase.searching);
+
+  final ScanPhase phase;
+
+  /// Where the grid is in frame pixels, first the puzzle's top-left corner,
+  /// then clockwise. Null when no grid is in view.
+  final List<Point2>? corners;
+
+  /// The printed digits, 0 where the cell is blank. Set only when [phase]
+  /// is [ScanPhase.solved].
+  final Uint8List? givens;
+
+  /// The full solution. Set only when [phase] is [ScanPhase.solved], and
+  /// only ever a grid for which `verifySolution` returned true.
+  final Uint8List? solution;
+
+  /// Looks at the grid collected so far while [phase] is reading.
+  final int looks;
+
+  /// The digit drawn in each cell: the solution where the print is blank,
+  /// 0 elsewhere and whenever nothing is shown.
+  Uint8List get displayedDigits {
+    final out = Uint8List(81);
+    final g = givens, s = solution;
+    if (phase != ScanPhase.solved || g == null || s == null) return out;
+    for (var i = 0; i < 81; i++) {
+      if (g[i] == 0) out[i] = s[i];
+    }
+    return out;
+  }
+}
+
+class TrackerConfig {
+  const TrackerConfig({
+    this.window = 12,
+    this.minLooks = 6,
+    this.stableShare = 0.75,
+    this.candidateShare = 0.15,
+    this.maxOpenCells = 6,
+    this.minGivens = 17,
+    this.maxLookAgeMicros = 2000000,
+    this.holdMicros = 300000,
+    this.forgetMicros = 3000000,
+    this.maxConflicts = 6,
+    this.conflictFramesToUnlock = 3,
+  });
+
+  /// Looks kept for voting.
+  final int window;
+
+  /// Looks needed before a puzzle can be accepted.
+  final int minLooks;
+
+  /// Share of the looks one value needs for a cell to count as read.
+  final double stableShare;
+
+  /// Share of the looks a value needs to be tried in a cell that is not
+  /// read stably.
+  final double candidateShare;
+
+  /// More unstable cells than this and the puzzle is not attempted.
+  final int maxOpenCells;
+
+  final int minGivens;
+  final int maxLookAgeMicros;
+
+  /// How long the overlay stays where it was when frames are missed.
+  final int holdMicros;
+
+  /// How long an accepted puzzle is remembered while out of view.
+  final int forgetMicros;
+
+  /// Cells of a frame that may contradict the accepted puzzle before the
+  /// frame counts as showing a different one.
+  final int maxConflicts;
+  final int conflictFramesToUnlock;
+}
+
+class _Look {
+  _Look(this.digits, this.time);
+  final Uint8List digits;
+  final int time;
+}
+
+class _Accepted {
+  _Accepted(this.puzzle, this.givens, this.solution, this.open);
+  final Uint8List puzzle;
+  final Uint8List givens;
+  final Uint8List solution;
+  final Set<int> open;
+}
+
+/// Turns per-frame readings into what may be shown.
+///
+/// A single reading is often wrong, and a wrong reading can still be a
+/// valid puzzle with one solution. So a puzzle is accepted only when:
+///
+/// * several looks agree on every cell, or the few cells they disagree on
+///   have exactly one combination of the values seen that gives a puzzle
+///   with a unique solution;
+/// * `solveSudoku` reports exactly one solution; and
+/// * `verifySolution` passes.
+///
+/// Once accepted, the puzzle stays until frames show a different grid, so
+/// a missed or misread frame does not blank the overlay.
+///
+/// Deterministic: time comes in through [update].
+class PuzzleTracker {
+  PuzzleTracker({this.config = const TrackerConfig()});
+
+  final TrackerConfig config;
+
+  final List<_Look> _looks = [];
+  _Accepted? _accepted;
+  List<Point2>? _pose;
+  int _poseTime = 0;
+  int _lastSupport = 0;
+  int _conflictRun = 0;
+  int _lookCounter = 0;
+  String? _lastAttempt;
+
+  /// Number of solver runs so far, for tests.
+  int solveCalls = 0;
+
+  /// Which corner shift the next frame should be read with.
+  int get nextLook => _lookCounter;
+
+  void reset() {
+    _looks.clear();
+    _accepted = null;
+    _pose = null;
+    _conflictRun = 0;
+    _lookCounter = 0;
+    _lastAttempt = null;
+  }
+
+  /// How many quarter turns to apply to freshly detected [corners] so that
+  /// they continue the order of the previous frame. The detector calls the
+  /// corner nearest the frame's top-left the first one, which changes as
+  /// the page turns past 45 degrees.
+  int turnsFor(List<Point2> corners, int timeMicros) {
+    final pose = _pose;
+    if (pose == null || timeMicros - _poseTime > config.forgetMicros) return 0;
+    var best = 0;
+    var bestCost = double.infinity;
+    for (var turns = 0; turns < 4; turns++) {
+      var cost = 0.0;
+      for (var i = 0; i < 4; i++) {
+        final a = corners[(i + turns) & 3], b = pose[i];
+        cost += (a.x - b.x) * (a.x - b.x) + (a.y - b.y) * (a.y - b.y);
+      }
+      if (cost < bestCost) {
+        bestCost = cost;
+        best = turns;
+      }
+    }
+    return best;
+  }
+
+  ScanSnapshot update(FrameReading? reading, int timeMicros) {
+    _looks.removeWhere((l) => timeMicros - l.time > config.maxLookAgeMicros);
+    final accepted = _accepted;
+    if (accepted != null && timeMicros - _lastSupport > config.forgetMicros) {
+      _accepted = null;
+      _lastAttempt = null;
+    }
+
+    if (reading == null) {
+      if (_accepted != null &&
+          timeMicros - _lastSupport <= config.holdMicros &&
+          _conflictRun == 0) {
+        return _solved(_pose!);
+      }
+      return const ScanSnapshot.searching();
+    }
+
+    _lookCounter++;
+    _looks.add(_Look(reading.digits, timeMicros));
+    if (_looks.length > config.window) _looks.removeAt(0);
+    final corners = _smooth(reading.corners, timeMicros);
+
+    var current = _accepted;
+    if (current != null) {
+      switch (_compare(current, reading)) {
+        case _Evidence.support:
+          _conflictRun = 0;
+          _lastSupport = timeMicros;
+        case _Evidence.conflict:
+          _conflictRun++;
+          if (_conflictRun >= config.conflictFramesToUnlock) {
+            // A different grid. Votes from before it appeared are void.
+            _looks.removeRange(0, math.max(0, _looks.length - _conflictRun));
+            _accepted = current = null;
+            _lastAttempt = null;
+            _conflictRun = 0;
+          }
+        case _Evidence.neutral:
+          break;
+      }
+    }
+
+    if (_looks.length >= config.minLooks &&
+        (current == null || _looks.length >= config.window)) {
+      final fresh = _attempt();
+      if (fresh != null &&
+          (current == null || !_same(fresh.solution, current.solution))) {
+        _accepted = current = fresh;
+        _conflictRun = 0;
+        _lastSupport = timeMicros;
+      }
+    }
+
+    if (current != null && _conflictRun == 0) {
+      if (_lastSupport == timeMicros) return _solved(corners);
+      // Not enough of this frame could be read to tell: keep the overlay
+      // on the grid for a moment.
+      if (timeMicros - _lastSupport <= config.holdMicros) {
+        return _solved(corners);
+      }
+    }
+    return ScanSnapshot(
+      phase: ScanPhase.reading,
+      corners: corners,
+      looks: _looks.length,
+    );
+  }
+
+  ScanSnapshot _solved(List<Point2> corners) {
+    final a = _accepted!;
+    return ScanSnapshot(
+      phase: ScanPhase.solved,
+      corners: corners,
+      givens: a.givens,
+      solution: a.solution,
+    );
+  }
+
+  /// Follows the grid exactly when it moves and averages out detector
+  /// noise when it does not.
+  List<Point2> _smooth(List<Point2> corners, int timeMicros) {
+    final previous = _pose;
+    var out = corners;
+    if (previous != null && timeMicros - _poseTime <= 150000) {
+      final side = math.sqrt(
+        math.pow(corners[1].x - corners[0].x, 2) +
+            math.pow(corners[1].y - corners[0].y, 2),
+      );
+      var moved = 0.0;
+      for (var i = 0; i < 4; i++) {
+        moved = math.max(
+          moved,
+          math.sqrt(
+            math.pow(corners[i].x - previous[i].x, 2) +
+                math.pow(corners[i].y - previous[i].y, 2),
+          ),
+        );
+      }
+      final relative = side > 0 ? moved / side : 1.0;
+      const still = 0.0015, moving = 0.006;
+      final t = ((relative - still) / (moving - still)).clamp(0.0, 1.0);
+      final alpha = 0.3 + 0.7 * t;
+      if (alpha < 1) {
+        out = [
+          for (var i = 0; i < 4; i++)
+            Point2(
+              previous[i].x + alpha * (corners[i].x - previous[i].x),
+              previous[i].y + alpha * (corners[i].y - previous[i].y),
+            ),
+        ];
+      }
+    }
+    _pose = out;
+    _poseTime = timeMicros;
+    return out;
+  }
+
+  _Evidence _compare(_Accepted a, FrameReading r) {
+    var conflicts = 0, matched = 0, givens = 0;
+    for (var i = 0; i < 81; i++) {
+      if (a.open.contains(i)) continue;
+      final expected = a.puzzle[i];
+      final seen = r.digits[i];
+      if (expected != 0) {
+        givens++;
+        if (seen == expected) matched++;
+      }
+      if (seen != 0 && seen != expected && r.confidences[i] >= 0.5) {
+        conflicts++;
+      }
+    }
+    if (conflicts > config.maxConflicts) return _Evidence.conflict;
+    if (matched >= math.max(6, givens ~/ 2)) return _Evidence.support;
+    return _Evidence.neutral;
+  }
+
+  /// Votes, solves and verifies. Null unless everything holds.
+  _Accepted? _attempt() {
+    final n = _looks.length;
+    final puzzle = Uint8List(81);
+    final givens = Uint8List(81);
+    final openCells = <int>[];
+    final openValues = <List<int>>[];
+    final counts = Uint8List(10);
+    for (var cell = 0; cell < 81; cell++) {
+      counts.fillRange(0, 10, 0);
+      for (final look in _looks) {
+        counts[look.digits[cell]]++;
+      }
+      var best = 0;
+      for (var v = 1; v < 10; v++) {
+        if (counts[v] > counts[best]) best = v;
+      }
+      if (counts[best] >= config.stableShare * n) {
+        puzzle[cell] = best;
+        givens[cell] = best;
+        continue;
+      }
+      if (openCells.length == config.maxOpenCells) return null;
+      openCells.add(cell);
+      openValues.add([
+        for (var v = 0; v < 10; v++)
+          if (counts[v] >= config.candidateShare * n) v,
+      ]);
+      // Printed unless mostly seen blank; never drawn over when in doubt.
+      if (counts[0] < config.stableShare * n) givens[cell] = 10;
+    }
+
+    final key = '${String.fromCharCodes(puzzle)}|$openCells|$openValues';
+    if (key == _lastAttempt) return null;
+    _lastAttempt = key;
+
+    var combos = 1;
+    for (final values in openValues) {
+      combos *= values.length;
+      if (combos == 0 || combos > 96) return null;
+    }
+    Uint8List? chosen;
+    Uint8List? solution;
+    final trial = Uint8List(81);
+    for (var combo = 0; combo < combos; combo++) {
+      trial.setAll(0, puzzle);
+      var rest = combo, clues = 0;
+      for (var k = 0; k < openCells.length; k++) {
+        final values = openValues[k];
+        trial[openCells[k]] = values[rest % values.length];
+        rest ~/= values.length;
+      }
+      for (var i = 0; i < 81; i++) {
+        if (trial[i] != 0) clues++;
+      }
+      if (clues < config.minGivens) continue;
+      solveCalls++;
+      final result = solveSudoku(trial);
+      if (result.status != SolveStatus.solved) continue;
+      final found = result.solution!;
+      if (solution != null && !_same(solution, found)) return null;
+      if (solution == null) {
+        solution = found;
+        chosen = Uint8List.fromList(trial);
+      }
+    }
+    if (solution == null || chosen == null) return null;
+    if (!verifySolution(chosen, solution)) return null;
+    for (final cell in openCells) {
+      if (givens[cell] != 0) givens[cell] = solution[cell];
+    }
+    return _Accepted(chosen, givens, solution, openCells.toSet());
+  }
+
+  static bool _same(Uint8List a, Uint8List b) {
+    for (var i = 0; i < 81; i++) {
+      if (a[i] != b[i]) return false;
+    }
+    return true;
+  }
+}
+
+enum _Evidence { support, conflict, neutral }
