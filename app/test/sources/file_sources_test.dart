@@ -3,6 +3,7 @@ import 'dart:io';
 import 'dart:ui' show Size;
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:opencv_dart/opencv_dart.dart' as cv;
 import 'package:sudoku_ar/sources/preview_frame_source.dart';
 import 'package:sudoku_ar/sources/still_image_frame_source.dart';
 import 'package:sudoku_ar/sources/video_file_frame_source.dart';
@@ -143,6 +144,41 @@ void main() {
       expect(source.frameSize.value, const Size(1280, 720));
       // The page moves, so frames differ.
       expect(frames.first.luma, isNot(frames.last.luma));
+    });
+
+    test('turns a video with rotation metadata upright', () async {
+      // 160 x 120 pixels, white on the left and black on the right, tagged
+      // to be shown rotated a quarter turn clockwise: white ends up on top.
+      final source = VideoFileFrameSource(
+        'test/fixtures/rotated_90.mp4',
+        loop: false,
+        realTime: false,
+      );
+      addTearDown(source.dispose);
+      final frames = <GrayFrame>[];
+      final subscription = source.frames.listen(frames.add);
+      addTearDown(subscription.cancel);
+      final ended = _nextPhase(source, SourcePhase.idle);
+
+      await source.start();
+      await ended;
+
+      expect(frames, hasLength(10));
+      final frame = frames.first;
+      _expectValid(frame, 120, 160);
+      expect(source.frameSize.value, const Size(120, 160));
+      expect(frame.luma[20 * 120 + 60], greaterThan(200));
+      expect(frame.luma[140 * 120 + 60], lessThan(50));
+    });
+
+    test('maps rotation metadata to a rotate code', () {
+      expect(videoRotateCode(0), isNull);
+      expect(videoRotateCode(90), cv.ROTATE_90_CLOCKWISE);
+      expect(videoRotateCode(180), cv.ROTATE_180);
+      expect(videoRotateCode(-180), cv.ROTATE_180);
+      expect(videoRotateCode(270), cv.ROTATE_90_COUNTERCLOCKWISE);
+      expect(videoRotateCode(-90), cv.ROTATE_90_COUNTERCLOCKWISE);
+      expect(videoRotateCode(double.nan), isNull);
     });
 
     test('loops back to the first frame', () async {
