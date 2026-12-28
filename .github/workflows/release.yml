@@ -71,11 +71,13 @@ jobs:
         working-directory: app/android
         run: |
           echo "$KEYSTORE" | base64 --decode > release.jks
+          # A backslash starts an escape in a properties file.
+          escape() { printf '%s\n' "$1" | sed 's/\\/\\\\/g'; }
           {
             echo "storeFile=release.jks"
-            echo "storePassword=$STORE_PASSWORD"
-            echo "keyAlias=$KEY_ALIAS"
-            echo "keyPassword=$KEY_PASSWORD"
+            echo "storePassword=$(escape "$STORE_PASSWORD")"
+            echo "keyAlias=$(escape "$KEY_ALIAS")"
+            echo "keyPassword=$(escape "$KEY_PASSWORD")"
           } > key.properties
       - name: Build
         working-directory: app
