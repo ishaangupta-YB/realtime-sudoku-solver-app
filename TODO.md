@@ -13,10 +13,10 @@ Tick an item only when it is merged-ready with tests passing.
 
 ## Phase 1A: solver (`packages/sudoku_solver/`)
 
-- [ ] `solveSudoku` with uniqueness detection
-- [ ] `verifySolution`, written independently of the solver
-- [ ] Tests: easy to hardest known puzzles, invalid, unsolvable, multi-solution
-- [ ] Benchmark with measured timings in the handoff note
+- [x] `solveSudoku` with uniqueness detection
+- [x] `verifySolution`, written independently of the solver
+- [x] Tests: easy to hardest known puzzles, invalid, unsolvable, multi-solution
+- [x] Benchmark with measured timings in the handoff note
 
 ## Phase 1B: grid detection (`packages/sudoku_vision/lib/src/grid/`, `fixtures/`)
 
