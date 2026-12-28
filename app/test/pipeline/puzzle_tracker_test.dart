@@ -214,10 +214,53 @@ void main() {
 
   test('corner order is kept when the detector renumbers the corners', () {
     final t = PuzzleTracker();
-    t.update(_reading(a), 0);
+    for (var i = 0; i < 6; i++) {
+      t.update(_reading(a), i * _frame);
+    }
     final renumbered = [_square[3], _square[0], _square[1], _square[2]];
-    expect(t.turnsFor(renumbered, _frame), 1);
-    expect(t.turnsFor(_square, _frame), 0);
+    expect(t.turnsFor(renumbered, 6 * _frame), 1);
+    expect(t.turnsFor(_square, 6 * _frame), 0);
+  });
+
+  test('a view read sideways goes back to the detector\'s corner order', () {
+    final t = PuzzleTracker();
+    final renumbered = [_square[3], _square[0], _square[1], _square[2]];
+    // Nothing accepted yet: nothing vouches for the previous order.
+    t.update(_reading(a), 0);
+    expect(t.turnsFor(renumbered, _frame), 0);
+    for (var i = 1; i < 6; i++) {
+      t.update(_reading(a), i * _frame);
+    }
+    expect(t.turnsFor(renumbered, 6 * _frame), 1);
+    // The frames turn under the tracker: the old order reads the grid
+    // sideways. One such frame may be a misread; two are not.
+    final sideways = Uint8List.fromList([
+      for (var r = 0; r < 9; r++)
+        for (var c = 0; c < 9; c++) a[(8 - c) * 9 + r],
+    ]);
+    t.update(_reading(sideways), 6 * _frame);
+    expect(t.turnsFor(renumbered, 7 * _frame), 1);
+    t.update(_reading(sideways), 7 * _frame);
+    expect(t.turnsFor(renumbered, 8 * _frame), 0);
+    // Read upright again, the puzzle is back at once.
+    _expectShowsSolutionOf(t.update(_reading(a), 8 * _frame), a);
+  });
+
+  test('cells filled in after the puzzle was solved are not drawn over', () {
+    final t = PuzzleTracker();
+    for (var i = 0; i < 6; i++) {
+      t.update(_reading(a), i * _frame);
+    }
+    final solution = solveSudoku(a).solution!;
+    final filled = Uint8List.fromList(a)
+      ..[2] = solution[2]
+      ..[3] = solution[3];
+    late ScanSnapshot s;
+    for (var i = 6; i < 30; i++) {
+      s = t.update(_reading(filled), i * _frame);
+      expect(s.phase, ScanPhase.solved);
+    }
+    _expectShowsSolutionOf(s, filled);
   });
 
   test('reset forgets everything', () {
