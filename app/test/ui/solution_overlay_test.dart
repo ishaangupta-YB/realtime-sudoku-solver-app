@@ -194,35 +194,42 @@ void main() {
     }
   });
 
-  testWidgets('the status line names the phase', (tester) async {
+  testWidgets('the viewfinder shows only while no grid is in view', (
+    tester,
+  ) async {
     final snapshot = ValueNotifier(const ScanSnapshot.searching());
-    final stats = ValueNotifier(const PipelineStats());
-    final error = ValueNotifier<String?>(null);
     await tester.pumpWidget(
       MaterialApp(
-        home: Center(
-          child: ScanStatusPill(snapshot: snapshot, stats: stats, error: error),
+        home: SizedBox(
+          width: 400,
+          height: 300,
+          child: Viewfinder(snapshot: snapshot),
         ),
       ),
     );
-    String text() =>
-        tester.widget<Text>(find.byKey(const ValueKey('scan-status'))).data!;
-    expect(text(), 'Show a sudoku');
+    double opacity() => tester
+        .widget<AnimatedOpacity>(
+          find.ancestor(
+            of: find.byKey(const ValueKey('viewfinder')),
+            matching: find.byType(AnimatedOpacity),
+          ),
+        )
+        .opacity;
+    expect(opacity(), 1);
+    expect(tester.hasRunningAnimations, isTrue);
+
     snapshot.value = const ScanSnapshot(
       phase: ScanPhase.reading,
       corners: _quad,
     );
+    await tester.pumpAndSettle();
+    expect(opacity(), 0);
+    // Nothing is left animating behind the solution.
+    expect(tester.hasRunningAnimations, isFalse);
+
+    snapshot.value = const ScanSnapshot.searching();
     await tester.pump();
-    expect(text(), 'Reading the grid');
-    snapshot.value = _solved(_quad);
-    stats.value = const PipelineStats(
-      processedPerSecond: 30,
-      latencyMillis: 11.6,
-    );
-    await tester.pump();
-    expect(text(), 'Solved  ·  30 scans/s  ·  12 ms');
-    error.value = 'no model';
-    await tester.pump();
-    expect(text(), startsWith('Scanner unavailable'));
+    expect(opacity(), 1);
+    expect(tester.hasRunningAnimations, isTrue);
   });
 }

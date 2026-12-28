@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import 'pipeline/sudoku_pipeline.dart';
+import 'ui/scan_status.dart';
 import 'ui/scanner_screen.dart';
 import 'ui/solution_overlay.dart';
 import 'ui/source_library.dart';
@@ -72,6 +73,9 @@ class _SudokuArAppState extends State<SudokuArApp> {
         overlayBuilder: pipeline == null
             ? widget.overlayBuilder
             : (context, source) => ScannerOverlay(pipeline: pipeline),
+        hudBuilder: pipeline == null
+            ? null
+            : (context, source) => ScannerHud(pipeline: pipeline),
         onSourceChanged: pipeline == null
             ? widget.onSourceChanged
             : pipeline.attach,

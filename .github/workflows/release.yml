@@ -1,0 +1,133 @@
+name: Release builds
+on:
+  pull_request:
+  push:
+    branches: [main]
+    tags: ['v*']
+  workflow_dispatch:
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  macos:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: 3.50.1
+          cache: true
+      - run: brew install cmake ninja
+      - name: Build
+        working-directory: app
+        run: |
+          flutter pub get
+          # The OpenCV source download sometimes answers 429; try again
+          # before failing.
+          for attempt in 1 2 3; do
+            flutter build macos --release && break
+            test "$attempt" = 3 && exit 1
+            sleep 60
+          done
+      - name: Check the bundle
+        working-directory: app/build/macos/Build/Products/Release
+        run: |
+          app="Sudoku AR.app"
+          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$app/Contents/Info.plist")" = com.ishaangupta.sudoku_ar
+          /usr/libexec/PlistBuddy -c 'Print :NSCameraUsageDescription' "$app/Contents/Info.plist"
+          codesign --verify --deep --strict "$app"
+          codesign -d --entitlements - --xml "$app" > entitlements.xml
+          grep -q com.apple.security.app-sandbox entitlements.xml
+          grep -q com.apple.security.device.camera entitlements.xml
+          if grep -q get-task-allow entitlements.xml; then
+            echo "get-task-allow is set in a release build" >&2
+            exit 1
+          fi
+          ditto -c -k --sequesterRsrc --keepParent "$app" "$GITHUB_WORKSPACE/SudokuAR-macos.zip"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SudokuAR-macos
+          path: SudokuAR-macos.zip
+          if-no-files-found: error
+
+  android:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: 3.50.1
+          cache: true
+      - run: brew install cmake ninja
+      # Each runner has its own debug key, so two releases signed with it
+      # could not update one another.
+      - name: Refuse to release without a signing key
+        env:
+          KEYSTORE: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+        if: startsWith(github.ref, 'refs/tags/v') && env.KEYSTORE == ''
+        run: |
+          echo "Set the ANDROID_KEYSTORE_* secrets before tagging a release (see README, Signing)." >&2
+          exit 1
+      - name: Use the release key, if the repository has one
+        env:
+          KEYSTORE: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          STORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        if: env.KEYSTORE != ''
+        working-directory: app/android
+        run: |
+          echo "$KEYSTORE" | base64 --decode > release.jks
+          # A backslash starts an escape in a properties file.
+          escape() { printf '%s\n' "$1" | sed 's/\\/\\\\/g'; }
+          {
+            echo "storeFile=release.jks"
+            echo "storePassword=$(escape "$STORE_PASSWORD")"
+            echo "keyAlias=$(escape "$KEY_ALIAS")"
+            echo "keyPassword=$(escape "$KEY_PASSWORD")"
+          } > key.properties
+      - name: Build
+        working-directory: app
+        run: |
+          flutter pub get
+          # Maven Central and the OpenCV source download sometimes answer
+          # 429; try again before failing.
+          for attempt in 1 2 3; do
+            flutter build apk --release --target-platform android-arm64 && break
+            test "$attempt" = 3 && exit 1
+            sleep 60
+          done
+          cp build/app/outputs/flutter-apk/app-release.apk "$GITHUB_WORKSPACE/SudokuAR-android-arm64.apk"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SudokuAR-android-arm64
+          path: SudokuAR-android-arm64.apk
+          if-no-files-found: error
+
+  publish:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [macos, android]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          merge-multiple: true
+      - name: Attach to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          gh release view "$TAG" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1 ||
+            gh release create "$TAG" -R "$GITHUB_REPOSITORY" --title "$TAG" --generate-notes
+          gh release upload "$TAG" -R "$GITHUB_REPOSITORY" --clobber \
+            SudokuAR-macos.zip SudokuAR-android-arm64.apk
