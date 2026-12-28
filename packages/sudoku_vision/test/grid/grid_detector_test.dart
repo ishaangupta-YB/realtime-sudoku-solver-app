@@ -55,7 +55,12 @@ void main() {
       'fronto-parallel': _square,
       'perspective': _perspective,
       'rotated 20 degrees': _rotated(_perspective, 20),
-      'rotated -35 degrees': _rotated(_square, -35),
+      'rotated -35 degrees': _rotated(const [
+        Point2(170, 90),
+        Point2(470, 90),
+        Point2(470, 390),
+        Point2(170, 390),
+      ], -35),
     };
     for (final entry in cases.entries) {
       test('${entry.key}: corners within 1 px, in TL TR BR BL order', () {
@@ -112,7 +117,25 @@ void main() {
       final frame = renderGrid(q: truth, width: 1920, height: 1440);
       final found = detector.detect(frame)!;
       for (var i = 0; i < 4; i++) {
-        expect(distance(found.corners[i], truth[i]), lessThan(3.0));
+        expect(distance(found.corners[i], truth[i]), lessThan(1.5));
+      }
+    });
+
+    test('is found inside a separate closed outline', () {
+      const q = [
+        Point2(190, 110),
+        Point2(450, 110),
+        Point2(450, 370),
+        Point2(190, 370),
+      ];
+      for (final frame in [0.08, 0.25]) {
+        final found = detector.detect(
+          renderGrid(q: q, filled: sampleGivens, frame: frame),
+        );
+        expect(found, isNotNull, reason: 'outline at $frame');
+        for (var i = 0; i < 4; i++) {
+          expect(distance(found!.corners[i], q[i]), lessThan(1.0));
+        }
       }
     });
 
@@ -188,6 +211,22 @@ void main() {
     test('a grid cut off by the frame edge', () {
       final q = [for (final p in _square) Point2(p.x + 260, p.y)];
       expect(detector.detect(renderGrid(q: q)), isNull);
+    });
+
+    test('a tilted grid with one corner outside the frame', () {
+      final q = _rotated([for (final p in _square) Point2(p.x, p.y - 15)], 40);
+      expect(q.any((p) => p.y < 0), isTrue);
+      expect(detector.detect(renderGrid(q: q, filled: sampleGivens)), isNull);
+    });
+
+    test('a 9 x 9 table with extra column dividers', () {
+      for (final offset in [0.2, 0.25, 0.33, 0.5]) {
+        final frame = renderGrid(
+          q: _square,
+          extraColumns: [for (var k = 0; k < 9; k++) (k + offset) / 9],
+        );
+        expect(detector.detect(frame), isNull, reason: 'offset $offset');
+      }
     });
 
     test('a tiny frame', () {
