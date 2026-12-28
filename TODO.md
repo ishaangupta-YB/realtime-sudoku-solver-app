@@ -41,10 +41,12 @@ Tick an item only when it is merged-ready with tests passing.
 
 ## Phase 2: integration (`app/`)
 
-- [ ] Background isolate pipeline: detect, recognize, solve, verify
-- [ ] Voting across frames before a puzzle is accepted
-- [ ] AR overlay projected with the grid perspective
-- [ ] Frame rate and latency measured on both platforms
+- [x] Background isolate pipeline: detect, recognize, solve, verify
+- [x] Voting across frames before a puzzle is accepted
+- [x] AR overlay projected with the grid perspective
+- [ ] Frame rate and latency measured on both platforms (macOS measured, see
+      `docs/handoff/2.md`; Android not: no device or emulator on the build
+      machine)
 
 ## Phase 3: verification and release
 
