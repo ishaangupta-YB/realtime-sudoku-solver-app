@@ -1,4 +1,5 @@
-"""Trains DigitNet on ml/data/cells/train.npz and saves ml/runs/digits.pt."""
+"""Trains DigitNet on the synthetic and real cells in ml/data/cells/ and saves
+ml/runs/digits.pt."""
 
 import math
 import pathlib
@@ -14,6 +15,8 @@ RUNS = pathlib.Path(__file__).parent / "runs"
 SEED = 20261228
 EPOCHS = 14
 BATCH = 512
+REAL_REPEAT = 2  # real photos are few; show them twice per epoch
+TURNED_SHARE = 0.2  # of each batch, shown sideways or upside down
 BLANK_SHARE = 0.03  # all-black crops added as class 0
 
 
@@ -43,6 +46,36 @@ def augment(batch, generator):
     return F.grid_sample(batch, grid, padding_mode="zeros", align_corners=False)
 
 
+def turned_targets():
+    """Soft targets [quarter turns, digit] -> 10 classes for a turned glyph.
+
+    A digit on its side or upside down is no digit, so its target is spread
+    evenly over 1..9: the model learns to be unsure, which is how the
+    recognizer tells which way up the page is. Exceptions are the glyphs
+    that are digits when upside down.
+    """
+    unsure = torch.full((10,), 1 / 9)
+    unsure[0] = 0
+    targets = unsure.repeat(4, 10, 1)
+    targets[0] = torch.eye(10)
+    targets[:, 0] = torch.eye(10)[0]  # specks stay specks
+    half_turn = targets[2]
+    half_turn[6], half_turn[9], half_turn[8] = torch.eye(10)[9], torch.eye(10)[6], torch.eye(10)[8]
+    half_turn[1] = (torch.eye(10)[1] + unsure) / 2  # a bare stroke is still a 1
+    return targets
+
+
+def turn_some(x, y, targets, generator):
+    """Turns a share of the batch by one to three quarter turns."""
+    turns = torch.randint(1, 4, y.shape, device=x.device, generator=generator)
+    keep = torch.rand(y.shape, device=x.device, generator=generator) >= TURNED_SHARE
+    turns[keep] = 0
+    x = x.clone()
+    for k in range(1, 4):
+        x[turns == k] = torch.rot90(x[turns == k], k, dims=(2, 3))
+    return x, targets[turns, y]
+
+
 def accuracy(model, crops, labels, device):
     model.eval()
     correct = 0
@@ -57,10 +90,14 @@ def main():
     torch.manual_seed(SEED)
     device = torch.device("mps" if torch.backends.mps.is_available() else "cpu")
     crops, labels = load_cells("train")
+    real_crops, real_labels = load_cells("real_train")
+    crops = np.concatenate([crops] + [real_crops] * REAL_REPEAT)
+    labels = np.concatenate([labels] + [real_labels] * REAL_REPEAT)
     blanks = int(len(crops) * BLANK_SHARE)
     crops = np.concatenate([crops, np.zeros((blanks, 28, 28), np.uint8)])
     labels = np.concatenate([labels, np.zeros(blanks, labels.dtype)])
     val_crops, val_labels = load_cells("val")
+    real_val = load_cells("real_val")
     print(f"train {len(crops)} cells, class counts {np.bincount(labels, minlength=10)}")
 
     x_all = torch.from_numpy(crops).to(device)
@@ -71,6 +108,7 @@ def main():
     schedule = torch.optim.lr_scheduler.OneCycleLR(optimizer, max_lr=4e-3, total_steps=steps)
     order_rng = torch.Generator().manual_seed(SEED)
     augment_rng = torch.Generator(device=device).manual_seed(SEED)
+    targets = turned_targets().to(device)
 
     for epoch in range(EPOCHS):
         model.train()
@@ -79,14 +117,20 @@ def main():
         for start in range(0, len(order), BATCH):
             index = order[start : start + BATCH]
             x = augment(x_all[index].float().div(255).unsqueeze(1), augment_rng)
-            loss = F.cross_entropy(model(x), y_all[index])
+            x, target = turn_some(x, y_all[index], targets, augment_rng)
+            loss = F.cross_entropy(model(x), target)
             optimizer.zero_grad(set_to_none=True)
             loss.backward()
             optimizer.step()
             schedule.step()
             total += loss.item() * len(index)
         val = accuracy(model, val_crops, val_labels, device)
-        print(f"epoch {epoch + 1}: loss {total / len(order):.4f}, val cell accuracy {val:.5f}", flush=True)
+        real = accuracy(model, *real_val, device)
+        print(
+            f"epoch {epoch + 1}: loss {total / len(order):.4f}, "
+            f"val cell accuracy synthetic {val:.5f}, real {real:.5f}",
+            flush=True,
+        )
 
     RUNS.mkdir(exist_ok=True)
     torch.save(model.state_dict(), RUNS / "digits.pt")

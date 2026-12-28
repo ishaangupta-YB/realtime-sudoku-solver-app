@@ -17,6 +17,12 @@ class OpenCvDigitRecognizer implements DigitRecognizer {
   final cv.Net _net;
   final CellExtractor _extractor = CellExtractor();
   bool _disposed = false;
+  int _quarterTurns = 0;
+
+  /// How the last grid with digits lay in the frame: the number of
+  /// counter-clockwise quarter turns that bring it upright. Readings stay in
+  /// frame order whatever this is.
+  int get quarterTurns => _quarterTurns;
 
   @override
   List<CellReading> recognize(Uint8List warped) {
@@ -30,15 +36,17 @@ class OpenCvDigitRecognizer implements DigitRecognizer {
     ];
     if (inked.isEmpty) return readings;
 
-    const area = cellInputSize * cellInputSize;
+    // The page may be lying sideways or upside down in the frame, so every
+    // glyph is read in all four orientations, in one batch.
     final images = cv.VecMat.fromList([
-      for (final cell in inked)
-        cv.Mat.fromList(
-          cellInputSize,
-          cellInputSize,
-          cv.MatType.CV_8UC1,
-          Uint8List.sublistView(cells.crops, cell * area, (cell + 1) * area),
-        ),
+      for (var turns = 0; turns < 4; turns++)
+        for (final cell in inked)
+          cv.Mat.fromList(
+            cellInputSize,
+            cellInputSize,
+            cv.MatType.CV_8UC1,
+            _turned(cells.crops, cell, turns),
+          ),
     ]);
     final blob = cv.blobFromImages(images, scalefactor: 1 / 255);
     _net.setInput(blob);
@@ -46,15 +54,52 @@ class OpenCvDigitRecognizer implements DigitRecognizer {
     final bytes = output.data;
     final logits = bytes.buffer.asFloat32List(
       bytes.offsetInBytes,
-      inked.length * _classes,
+      4 * inked.length * _classes,
     );
+    // The orientation the model is surest about wins for the whole grid.
+    var best = <CellReading>[];
+    var bestScore = double.negativeInfinity;
+    for (var turns = 0; turns < 4; turns++) {
+      final turned = [
+        for (var i = 0; i < inked.length; i++)
+          _reading(logits, (turns * inked.length + i) * _classes),
+      ];
+      var score = 0.0;
+      for (final reading in turned) {
+        score += math.log(reading.confidence);
+      }
+      if (score > bestScore) {
+        bestScore = score;
+        best = turned;
+        _quarterTurns = turns;
+      }
+    }
     for (var i = 0; i < inked.length; i++) {
-      readings[inked[i]] = _reading(logits, i * _classes);
+      readings[inked[i]] = best[i];
     }
     output.dispose();
     blob.dispose();
     images.dispose();
     return readings;
+  }
+
+  /// The crop of [cell] turned counter-clockwise by [turns] quarter turns.
+  static Uint8List _turned(Uint8List crops, int cell, int turns) {
+    const n = cellInputSize;
+    final from = cell * n * n;
+    if (turns == 0) return Uint8List.sublistView(crops, from, from + n * n);
+    final out = Uint8List(n * n);
+    for (var y = 0; y < n; y++) {
+      for (var x = 0; x < n; x++) {
+        final (sy, sx) = switch (turns) {
+          1 => (x, n - 1 - y),
+          2 => (n - 1 - y, n - 1 - x),
+          _ => (n - 1 - x, y),
+        };
+        out[y * n + x] = crops[from + sy * n + sx];
+      }
+    }
+    return out;
   }
 
   /// Arg-max class with its softmax probability.
