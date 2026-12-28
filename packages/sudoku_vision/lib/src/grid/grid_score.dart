@@ -76,7 +76,7 @@ GridScore scoreGrid(Uint8List bin, int side) {
   }
 
   final onTol = (cell * 0.15).round();
-  final betweenTol = (cell * 0.12).round();
+  final betweenTol = (cell * 0.30).round();
   var on = 0, between = 0;
   for (final img in [vert, horiz]) {
     on += count(img, (k) => k * cell, 10, onTol, _onLineFill);

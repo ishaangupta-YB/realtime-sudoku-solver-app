@@ -164,6 +164,7 @@ List<double> _unitSquareFrom(List<Point2> q) {
 /// Line widths are fractions of the grid side. Every [boldEvery]th line is
 /// drawn with [bold]. Cells listed in [filled] (row-major indices) get a dark
 /// blob standing in for a digit. [stridePadding] extra bytes follow each row.
+/// [extraColumns] adds thin vertical dividers at those fractions of the side.
 GrayFrame renderGrid({
   required List<Point2> q,
   int n = 9,
@@ -177,6 +178,8 @@ GrayFrame renderGrid({
   Set<int> filled = const {},
   int stridePadding = 0,
   int noise = 0,
+  double frame = 0,
+  List<double> extraColumns = const [],
 }) {
   final m = _unitSquareFrom(q);
   final stride = width + stridePadding;
@@ -184,7 +187,15 @@ GrayFrame renderGrid({
   final rng = math.Random(7);
 
   bool inked(double u, double v) {
+    if (frame > 0) {
+      // A closed outline around the grid, [frame] grid sides away from it.
+      final d = math.max((u - 0.5).abs(), (v - 0.5).abs()) - 0.5 - frame;
+      if (d >= 0 && d <= bold) return true;
+    }
     if (u < 0 || v < 0 || u > 1 || v > 1) return false;
+    for (final c in extraColumns) {
+      if ((u - c).abs() <= thin / 2) return true;
+    }
     for (final t in [u, v]) {
       final k = (t * n).round();
       final w = k == 0 || k == n || (boldEvery > 0 && k % boldEvery == 0)

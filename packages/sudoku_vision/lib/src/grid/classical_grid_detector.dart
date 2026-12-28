@@ -41,7 +41,7 @@ class ClassicalGridDetector implements GridDetector {
   ];
 
   static const double _minAreaFraction = 0.08;
-  static const int _candidatesPerPass = 4;
+  static const int _candidatesPerPass = 6;
   static const double _minHullFill = 0.85;
   static const double _minSideRatio = 0.45;
   static const double _minOppositeRatio = 0.6;
@@ -126,7 +126,7 @@ class ClassicalGridDetector implements GridDetector {
 
         final (contours, hierarchy) = cv.findContours(
           search,
-          cv.RETR_EXTERNAL,
+          cv.RETR_LIST,
           cv.CHAIN_APPROX_NONE,
         );
         try {
@@ -150,7 +150,12 @@ class ClassicalGridDetector implements GridDetector {
             if (quad == null || !_plausibleShape(quad, w, h)) continue;
             if (!_looksLikeSudoku(quad, search, bin)) continue;
 
-            final corners = [for (final p in quad) p * (1 / scale)];
+            // Undo the resize: pixel centres sit at integer coordinates.
+            final sx = fw / w, sy = fh / h;
+            final corners = [
+              for (final p in quad)
+                Vec2((p.x + 0.5) * sx - 0.5, (p.y + 0.5) * sy - 0.5),
+            ];
             return GridDetection(
               corners: [for (final p in corners) Point2(p.x, p.y)],
               warped: _warp(full, corners, warpedSize, warpedSize.toDouble()),
@@ -391,6 +396,12 @@ class ClassicalGridDetector implements GridDetector {
 
   bool _plausibleShape(List<Vec2> q, int w, int h) {
     if (polygonArea(q) < _minAreaFraction * w * h) return false;
+    for (final p in q) {
+      // A corner outside the frame was extrapolated, not seen.
+      if (p.x < -0.5 || p.y < -0.5 || p.x > w - 0.5 || p.y > h - 0.5) {
+        return false;
+      }
+    }
     if (!isConvexQuad(q)) return false;
     final s = [for (var i = 0; i < 4; i++) (q[(i + 1) % 4] - q[i]).length];
     final shortest = s.reduce(math.min), longest = s.reduce(math.max);
