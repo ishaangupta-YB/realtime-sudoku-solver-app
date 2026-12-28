@@ -9,7 +9,7 @@
 # container first and the results are copied out afterwards.
 set -eu
 cd "$(dirname "$0")/.."
-tmp="$HOME/Library/Containers/com.ishaangupta.sudokuAr/Data/tmp"
+tmp="$HOME/Library/Containers/com.ishaangupta.sudoku_ar/Data/tmp"
 mkdir -p "$tmp"
 rm -rf "$tmp/sudoku_ar_fixtures" "$tmp/sudoku_ar_run"
 cp -R ../fixtures/images "$tmp/sudoku_ar_fixtures"

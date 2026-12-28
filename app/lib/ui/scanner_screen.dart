@@ -29,6 +29,7 @@ class ScannerScreen extends StatefulWidget {
     this.themeMode = ThemeMode.system,
     this.onThemeModeChanged,
     this.overlayBuilder,
+    this.hudBuilder,
     this.onSourceChanged,
   });
 
@@ -40,12 +41,19 @@ class ScannerScreen extends StatefulWidget {
   /// Where the recognition pipeline draws the solution.
   final ScannerOverlayBuilder? overlayBuilder;
 
+  /// Drawn over the whole stage, in screen pixels, while a source is
+  /// showing: the place for status that must stay readable at any zoom.
+  final ScannerOverlayBuilder? hudBuilder;
+
   /// Where the recognition pipeline attaches to `source.frames`.
   final SourceChangedCallback? onSourceChanged;
 
   @override
   State<ScannerScreen> createState() => _ScannerScreenState();
 }
+
+/// Height of the macOS title bar the content is drawn under.
+const double macTitleBarHeight = 20;
 
 class _ScannerScreenState extends State<ScannerScreen>
     with WidgetsBindingObserver {
@@ -149,10 +157,14 @@ class _ScannerScreenState extends State<ScannerScreen>
   @override
   Widget build(BuildContext context) {
     final source = _source;
+    // The macOS window draws its content under a transparent title bar.
+    final titleBar = defaultTargetPlatform == TargetPlatform.macOS
+        ? macTitleBarHeight
+        : 0.0;
     return Scaffold(
       body: SafeArea(
         child: Padding(
-          padding: const EdgeInsets.all(12),
+          padding: EdgeInsets.fromLTRB(12, 12 + titleBar, 12, 12),
           child: Column(
             children: [
               _TopBar(
@@ -166,6 +178,7 @@ class _ScannerScreenState extends State<ScannerScreen>
                   source: source,
                   openError: _openError,
                   overlayBuilder: widget.overlayBuilder,
+                  hudBuilder: widget.hudBuilder,
                   onRetry: _retry,
                   onUseSample: () => _select(SourceKind.sampleVideo),
                 ),
@@ -262,6 +275,7 @@ class _Stage extends StatelessWidget {
     required this.source,
     required this.openError,
     required this.overlayBuilder,
+    required this.hudBuilder,
     required this.onRetry,
     required this.onUseSample,
   });
@@ -269,6 +283,7 @@ class _Stage extends StatelessWidget {
   final PreviewFrameSource? source;
   final SourceError? openError;
   final ScannerOverlayBuilder? overlayBuilder;
+  final ScannerOverlayBuilder? hudBuilder;
   final VoidCallback onRetry;
   final VoidCallback onUseSample;
 
@@ -279,11 +294,11 @@ class _Stage extends StatelessWidget {
     return DecoratedBox(
       decoration: BoxDecoration(
         color: scheme.surfaceContainer,
-        borderRadius: BorderRadius.circular(24),
+        borderRadius: BorderRadius.circular(22),
         border: Border.all(color: scheme.outlineVariant),
       ),
       child: ClipRRect(
-        borderRadius: BorderRadius.circular(24),
+        borderRadius: BorderRadius.circular(21),
         child: SizedBox.expand(
           child: source == null
               ? (openError == null
@@ -307,6 +322,7 @@ class _Stage extends StatelessWidget {
                     SourcePhase.idle || SourcePhase.running => _Preview(
                       source: source,
                       overlayBuilder: overlayBuilder,
+                      hudBuilder: hudBuilder,
                       paused: state.phase == SourcePhase.idle,
                       onResume: onRetry,
                     ),
@@ -322,12 +338,14 @@ class _Preview extends StatelessWidget {
   const _Preview({
     required this.source,
     required this.overlayBuilder,
+    required this.hudBuilder,
     required this.paused,
     required this.onResume,
   });
 
   final PreviewFrameSource source;
   final ScannerOverlayBuilder? overlayBuilder;
+  final ScannerOverlayBuilder? hudBuilder;
   final bool paused;
   final VoidCallback onResume;
 
@@ -340,25 +358,25 @@ class _Preview extends StatelessWidget {
           fit: StackFit.expand,
           children: [
             if (size != null)
-              Padding(
-                padding: const EdgeInsets.all(12),
-                child: FittedBox(
-                  key: const ValueKey('preview'),
-                  child: ClipRRect(
-                    borderRadius: BorderRadius.circular(size.shortestSide / 40),
-                    child: SizedBox.fromSize(
-                      size: size,
-                      child: Stack(
-                        fit: StackFit.expand,
-                        children: [
-                          source.buildPreview(context),
-                          if (overlayBuilder != null)
-                            overlayBuilder!(context, source),
-                        ],
-                      ),
-                    ),
+              FittedBox(
+                key: const ValueKey('preview'),
+                child: SizedBox.fromSize(
+                  size: size,
+                  child: Stack(
+                    fit: StackFit.expand,
+                    children: [
+                      source.buildPreview(context),
+                      if (overlayBuilder != null)
+                        overlayBuilder!(context, source),
+                    ],
                   ),
                 ),
+              ),
+            if (size != null && !paused && hudBuilder != null)
+              KeyedSubtree(
+                // A new source starts with a clean slate.
+                key: ObjectKey(source),
+                child: hudBuilder!(context, source),
               ),
             if (paused)
               Center(
@@ -453,7 +471,20 @@ class _Problem extends StatelessWidget {
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              Icon(icon, size: 48, color: theme.colorScheme.error),
+              DecoratedBox(
+                decoration: BoxDecoration(
+                  color: theme.colorScheme.errorContainer,
+                  shape: BoxShape.circle,
+                ),
+                child: Padding(
+                  padding: const EdgeInsets.all(18),
+                  child: Icon(
+                    icon,
+                    size: 36,
+                    color: theme.colorScheme.onErrorContainer,
+                  ),
+                ),
+              ),
               const SizedBox(height: 16),
               Text(
                 title,
@@ -601,7 +632,7 @@ class _ControlPanel extends StatelessWidget {
                     const SizedBox(width: 4),
                     PopupMenuButton<SourceKind>(
                       key: const ValueKey('samples'),
-                      tooltip: 'Samples',
+                      tooltip: 'Try a bundled sample',
                       icon: const Icon(Icons.auto_awesome_outlined),
                       onSelected: onSelect,
                       itemBuilder: (context) => const [
