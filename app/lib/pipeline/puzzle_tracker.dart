@@ -258,6 +258,10 @@ class PuzzleTracker {
       return const ScanSnapshot.searching();
     }
 
+    // Agreement from before a gap says nothing about the grid seen now.
+    if (_pose == null || timeMicros - _poseTime > _followMicros) {
+      _uprightRun = 0;
+    }
     reading = _upright(reading, timeMicros);
     _lookCounter++;
     _looks.add(_Look(reading.digits, reading.confidences, timeMicros));
