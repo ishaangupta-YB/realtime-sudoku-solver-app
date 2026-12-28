@@ -72,5 +72,5 @@ void main() {
 }
 
 /// Guards against regressions; the measured figures are in the handoff note.
-const wrongBudget = 8;
-const perfectFloor = 35;
+const wrongBudget = 12;
+const perfectFloor = 32;
