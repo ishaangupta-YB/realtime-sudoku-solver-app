@@ -43,17 +43,20 @@ class FakeSource implements PreviewFrameSource {
   @override
   ValueListenable<Size?> get frameSize => _frameSize;
 
-  void emitFrame() {
+  void emitFrame([GrayFrame? frame]) {
     final width = size.width.round();
     final height = size.height.round();
-    _frameSize.value = size;
+    _frameSize.value = frame == null
+        ? size
+        : Size(frame.width.toDouble(), frame.height.toDouble());
     _frames.add(
-      GrayFrame(
-        luma: Uint8List(width * height),
-        width: width,
-        height: height,
-        rowStride: width,
-      ),
+      frame ??
+          GrayFrame(
+            luma: Uint8List(width * height),
+            width: width,
+            height: height,
+            rowStride: width,
+          ),
     );
   }
 
