@@ -16,17 +16,20 @@ BACKGROUND_KERNEL = 21
 INK_PERCENT = 85  # ink is at most this share of the paper brightness
 LINE_RUN = 47  # a straight run this long is grid line: digits are smaller
 MAX_SPAN = 60  # wider or taller than this is grid line, not a digit
-MIN_HEIGHT, MAX_HEIGHT = 13, 46
-MIN_WIDTH, MAX_WIDTH = 3, 44
+# A glyph's longer and shorter side. Not height and width: the page may lie
+# sideways in the frame.
+MIN_LONG, MAX_LONG = 13, 46
+MIN_SHORT, MAX_SHORT = 3, 44
 MIN_AREA = 20
 MAX_CENTRE_OFFSET = 14
 FRAGMENT_MARGIN = 4
 FRAGMENT_MIN_AREA = 4
 CELL_INSET = 3
+SQUARE = np.ones((3, 3), np.uint8)
 
 
-def binarize(warped):
-    """Ink mask (255 = ink) that is independent of lighting and contrast."""
+def flatten(warped):
+    """The image with lighting divided out, and its paper level."""
     blurred = cv2.GaussianBlur(warped, (3, 3), 0)
     kernel = cv2.getStructuringElement(
         cv2.MORPH_RECT, (BACKGROUND_KERNEL, BACKGROUND_KERNEL)
@@ -35,9 +38,17 @@ def binarize(warped):
         blurred, cv2.MORPH_CLOSE, kernel, borderType=cv2.BORDER_REPLICATE
     )
     flat = cv2.divide(blurred, background, scale=255)
-    # Paper is most of the image, so the median is the paper level. Otsu is
-    # not used: with heavy grid lines it splits lines from everything else.
+    # Paper is most of the image, so the median is the paper level.
     paper = int(np.partition(flat.ravel(), (flat.size - 1) // 2)[(flat.size - 1) // 2])
+    return flat, paper
+
+
+def binarize(flat, paper):
+    """Ink mask (255 = ink) that is independent of lighting and contrast.
+
+    Otsu is not used: with heavy grid lines it splits lines from everything
+    else.
+    """
     _, ink = cv2.threshold(flat, paper * INK_PERCENT // 100, 255, cv2.THRESH_BINARY_INV)
     return ink
 
@@ -60,9 +71,11 @@ def extract_cells(warped):
     """Returns 81 crops as uint8 [81, 28, 28] and a bool [81] 'has ink' mask.
 
     A cell without a digit-sized blob near its centre gives an all-zero crop.
+    A crop is the glyph's darkness, brightest where the ink is darkest.
     """
     assert warped.shape == (WARPED, WARPED) and warped.dtype == np.uint8
-    ink = remove_grid_lines(binarize(warped))
+    flat, paper = flatten(warped)
+    ink = remove_grid_lines(binarize(flat, paper))
     count, labels, stats, _ = cv2.connectedComponentsWithStats(
         ink, connectivity=8, ltype=cv2.CV_32S
     )
@@ -81,8 +94,8 @@ def extract_cells(warped):
         dx2 = abs(cx2 - (2 * col + 1) * CELL)
         dy2 = abs(cy2 - (2 * row + 1) * CELL)
         if (
-            MIN_HEIGHT <= h <= MAX_HEIGHT
-            and MIN_WIDTH <= w <= MAX_WIDTH
+            MIN_LONG <= max(w, h) <= MAX_LONG
+            and MIN_SHORT <= min(w, h) <= MAX_SHORT
             and area >= MIN_AREA
             and dx2 <= 2 * MAX_CENTRE_OFFSET
             and dy2 <= 2 * MAX_CENTRE_OFFSET
@@ -126,7 +139,12 @@ def extract_cells(warped):
                     x0, y0 = min(x0, x), min(y0, y)
                     x1, y1 = max(x1, x + w), max(y1, y + h)
         region = labels[y0:y1, x0:x1]
-        glyph = (np.isin(region, chosen) * 255).astype(np.uint8)
+        # The glyph keeps its gray levels: a blurred digit thresholds to a
+        # blob, but its darkness still shows the strokes. The mask, grown by
+        # one pixel to keep the soft edge, cuts away neighbours and lines.
+        mask = cv2.dilate(np.isin(region, chosen).astype(np.uint8), SQUARE)
+        darkness = np.maximum(paper - flat[y0:y1, x0:x1].astype(np.int32), 0) * mask
+        glyph = (darkness * 255 // darkness.max()).astype(np.uint8)
         crops[cell] = fit_to_input(glyph)
     return crops, found
 
