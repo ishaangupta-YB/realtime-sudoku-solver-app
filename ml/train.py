@@ -13,9 +13,9 @@ from model import DigitNet
 
 RUNS = pathlib.Path(__file__).parent / "runs"
 SEED = 20261228
-EPOCHS = 14
+EPOCHS = 16
 BATCH = 512
-REAL_REPEAT = 2  # real photos are few; show them twice per epoch
+REAL_REPEAT = 3  # real photos are few; show them three times per epoch
 TURNED_SHARE = 0.2  # of each batch, shown sideways or upside down
 BLANK_SHARE = 0.03  # all-black crops added as class 0
 
@@ -43,7 +43,37 @@ def augment(batch, generator):
     theta[:, 1, 1] = torch.cos(angle) / sy
     theta[:, :, 2] = torch.stack([rand(-0.08, 0.08), rand(-0.08, 0.08)], dim=1)
     grid = F.affine_grid(theta, batch.shape, align_corners=False)
-    return F.grid_sample(batch, grid, padding_mode="zeros", align_corners=False)
+    batch = F.grid_sample(batch, grid, padding_mode="zeros", align_corners=False)
+    # Ink density varies with the print and the exposure: bend the gray
+    # levels both ways. The brightest pixel stays 1, as extraction leaves it.
+    gamma = torch.exp(rand(-0.6, 0.6)).view(n, 1, 1, 1)
+    return batch.clamp(0, 1) ** gamma
+
+
+def calibrate(model, sets, device):
+    """The temperature that makes the softmax confidence honest on held-out
+    cells, by minimising their negative log-likelihood.
+
+    Real and synthetic validation cells count the same in total, whatever
+    their numbers. Returns (temperature, NLL before, NLL after).
+    """
+    model.eval()
+    logits, labels, weights = [], [], []
+    with torch.no_grad():
+        for crops, y in sets:
+            for start in range(0, len(crops), 4096):
+                x = torch.from_numpy(crops[start : start + 4096]).to(device).float().div(255).unsqueeze(1)
+                logits.append(model(x).cpu().double())
+            labels.append(torch.from_numpy(y.astype(np.int64)))
+            weights.append(torch.full((len(y),), 1 / len(y), dtype=torch.double))
+    logits, labels, weights = torch.cat(logits), torch.cat(labels), torch.cat(weights)
+
+    def loss(temperature):
+        return float((F.cross_entropy(logits / temperature, labels, reduction="none") * weights).sum())
+
+    candidates = np.exp(np.linspace(np.log(0.5), np.log(5), 400))
+    best = min(candidates, key=loss)
+    return float(best), loss(1.0), loss(best)
 
 
 def turned_targets():
@@ -98,6 +128,7 @@ def main():
     labels = np.concatenate([labels, np.zeros(blanks, labels.dtype)])
     val_crops, val_labels = load_cells("val")
     real_val = load_cells("real_val")
+    real_hard = load_cells("real_val_hard")
     print(f"train {len(crops)} cells, class counts {np.bincount(labels, minlength=10)}")
 
     x_all = torch.from_numpy(crops).to(device)
@@ -126,11 +157,22 @@ def main():
             total += loss.item() * len(index)
         val = accuracy(model, val_crops, val_labels, device)
         real = accuracy(model, *real_val, device)
+        hard = accuracy(model, *real_hard, device)
         print(
             f"epoch {epoch + 1}: loss {total / len(order):.4f}, "
-            f"val cell accuracy synthetic {val:.5f}, real {real:.5f}",
+            f"val cell accuracy synthetic {val:.5f}, real {real:.5f}, degraded real {hard:.5f}",
             flush=True,
         )
+
+    # Bake the temperature into the last layer, so that the exported model's
+    # softmax is the calibrated confidence and nothing else has to know.
+    temperature, before, after = calibrate(
+        model, [(val_crops, val_labels), real_hard], device
+    )
+    print(f"temperature {temperature:.3f}: validation NLL {before:.4f} -> {after:.4f}")
+    with torch.no_grad():
+        model.classifier.weight.div_(temperature)
+        model.classifier.bias.div_(temperature)
 
     RUNS.mkdir(exist_ok=True)
     torch.save(model.state_dict(), RUNS / "digits.pt")

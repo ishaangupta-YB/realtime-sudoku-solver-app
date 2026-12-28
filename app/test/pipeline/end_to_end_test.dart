@@ -20,12 +20,9 @@ const _frameMicros = 33333;
 const _unsolved = {
   // Not found by the grid detector (handoff 1B).
   'wichtounet_image34',
-  // Digits the looks cannot read surely (4 in image25, 1 in each of the
-  // others; handoff 1C), and the puzzle has more than one solution
-  // without them.
-  'wichtounet_image25',
-  'wichtounet_image35',
-  'wichtounet_image39',
+  // Every cell is read right, but one printed digit stays under the
+  // confidence the pipeline asks for, and the puzzle has more than one
+  // solution without it (handoff 3A).
   'wichtounet_image73',
 };
 
