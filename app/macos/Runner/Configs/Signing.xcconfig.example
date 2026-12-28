@@ -1,0 +1,5 @@
+// Copy to Signing.xcconfig (not committed) to sign with your own Apple
+// developer team. The hardened runtime is needed for notarization; it
+// cannot be on for ad hoc builds, which fail library validation with it.
+DEVELOPMENT_TEAM = ABCDE12345
+ENABLE_HARDENED_RUNTIME = YES

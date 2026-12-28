@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:sudoku_vision/sudoku_vision.dart';
 
 import '../pipeline/sudoku_pipeline.dart';
+import 'scan_status.dart';
 
 /// The matrix that maps the 9 by 9 square of cells onto [corners], given
 /// as top-left, top-right, bottom-right, bottom-left. Null when the
@@ -67,7 +68,7 @@ class _SolutionOverlayState extends State<SolutionOverlay>
     with SingleTickerProviderStateMixin {
   late final AnimationController _reveal = AnimationController(
     vsync: this,
-    duration: const Duration(milliseconds: 220),
+    duration: const Duration(milliseconds: 320),
   );
 
   @override
@@ -106,7 +107,6 @@ class _SolutionOverlayState extends State<SolutionOverlay>
 
   @override
   Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
     return IgnorePointer(
       child: RepaintBoundary(
         child: CustomPaint(
@@ -114,8 +114,9 @@ class _SolutionOverlayState extends State<SolutionOverlay>
           painter: SolutionPainter(
             snapshot: widget.snapshot,
             reveal: _reveal,
-            digitColor: const Color(0xFF1746FF),
-            frameColor: scheme.primary,
+            digitColor: ScanColors.digit,
+            frameColor: ScanColors.reading,
+            solvedColor: ScanColors.solved,
           ),
           size: Size.infinite,
         ),
@@ -130,20 +131,31 @@ class SolutionPainter extends CustomPainter {
     required this.reveal,
     required this.digitColor,
     required this.frameColor,
+    this.solvedColor = ScanColors.solved,
   }) : super(repaint: Listenable.merge([snapshot, reveal]));
 
   final ValueListenable<ScanSnapshot> snapshot;
   final Animation<double> reveal;
+
+  /// The solved digits.
   final Color digitColor;
+
+  /// The outline of a grid that is being read.
   final Color frameColor;
 
-  static final Map<int, TextPainter> _glyphs = {};
+  /// The outline of a solved grid.
+  final Color solvedColor;
+
+  static final Map<int, (TextPainter, TextPainter)> _glyphs = {};
   static Color? _glyphColor;
 
-  TextPainter _glyph(int digit) {
+  /// The digit and, to go under it, a pale outline of it that keeps it
+  /// legible on dark or busy paper.
+  (TextPainter, TextPainter) _glyph(int digit) {
     if (_glyphColor != digitColor) {
-      for (final g in _glyphs.values) {
-        g.dispose();
+      for (final (ink, halo) in _glyphs.values) {
+        ink.dispose();
+        halo.dispose();
       }
       _glyphs.clear();
       _glyphColor = digitColor;
@@ -151,20 +163,46 @@ class SolutionPainter extends CustomPainter {
     return _glyphs.putIfAbsent(digit, () {
       // Laid out large and scaled down, so the text is not snapped to
       // whole pixels of the tiny cell-sized coordinate system.
-      return TextPainter(
+      TextPainter make(TextStyle style) => TextPainter(
         text: TextSpan(
           text: '$digit',
-          style: TextStyle(
+          style: style.copyWith(
             fontSize: 100,
             height: 1,
             fontWeight: FontWeight.w600,
-            color: digitColor,
           ),
         ),
         textDirection: TextDirection.ltr,
       )..layout();
+      return (
+        make(TextStyle(color: digitColor)),
+        make(
+          TextStyle(
+            foreground: Paint()
+              ..style = PaintingStyle.stroke
+              ..strokeWidth = 14
+              ..strokeJoin = StrokeJoin.round
+              ..color = const Color(0xD9FFFFFF),
+          ),
+        ),
+      );
     });
   }
+
+  /// An L at each corner of the board, [arm] cells long.
+  static Path _brackets(double arm) => Path()
+    ..moveTo(0, arm)
+    ..lineTo(0, 0)
+    ..lineTo(arm, 0)
+    ..moveTo(9 - arm, 0)
+    ..lineTo(9, 0)
+    ..lineTo(9, arm)
+    ..moveTo(9, 9 - arm)
+    ..lineTo(9, 9)
+    ..lineTo(9 - arm, 9)
+    ..moveTo(arm, 9)
+    ..lineTo(0, 9)
+    ..lineTo(0, 9 - arm);
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -177,32 +215,65 @@ class SolutionPainter extends CustomPainter {
     canvas.save();
     canvas.transform(matrix.storage);
     final solved = s.phase == ScanPhase.solved;
-    final t = solved ? Curves.easeOut.transform(reveal.value) : 0.0;
+    final t = solved ? Curves.easeOutCubic.transform(reveal.value) : 0.0;
+    final frame = Color.lerp(frameColor, solvedColor, t)!;
 
     const board = Rect.fromLTWH(0, 0, 9, 9);
-    final outline = Paint()
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 0.09
-      ..strokeJoin = StrokeJoin.round
-      ..color = solved
-          ? const Color(0xFF00C853).withValues(alpha: 0.55 + 0.4 * t)
-          : frameColor.withValues(alpha: 0.85);
-    canvas.drawRect(board, outline);
+    if (t > 0) {
+      // A soft glow around the solved grid.
+      canvas.drawRect(
+        board,
+        Paint()
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 0.3
+          ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 0.18)
+          ..color = solvedColor.withValues(alpha: 0.45 * t),
+      );
+    }
+    canvas.drawRect(
+      board,
+      Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 0.07
+        ..strokeJoin = StrokeJoin.round
+        ..color = frame.withValues(alpha: 0.9),
+    );
+    canvas.drawPath(
+      _brackets(1.1),
+      Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 0.15
+        ..strokeCap = StrokeCap.round
+        ..strokeJoin = StrokeJoin.round
+        ..color = frame,
+    );
 
     if (solved) {
       final digits = s.displayedDigits;
+      final tint = Paint()..color = digitColor.withValues(alpha: 0.1 * t);
       for (var cell = 0; cell < 81; cell++) {
         final digit = digits[cell];
         if (digit == 0) continue;
-        final glyph = _glyph(digit);
+        final x = (cell % 9).toDouble(), y = (cell ~/ 9).toDouble();
+        // Marks the cell as filled in by the app, not printed.
+        canvas.drawRRect(
+          RRect.fromRectAndRadius(
+            Rect.fromLTWH(x + 0.07, y + 0.07, 0.86, 0.86),
+            const Radius.circular(0.14),
+          ),
+          tint,
+        );
+        final (ink, halo) = _glyph(digit);
         const scale = 0.72 / 100;
         canvas.save();
-        canvas.translate(cell % 9 + 0.5, cell ~/ 9 + 0.5);
-        canvas.scale(scale * (0.8 + 0.2 * t));
+        canvas.translate(x + 0.5, y + 0.5);
+        canvas.scale(scale * (0.7 + 0.3 * t));
         if (t < 1) {
           canvas.saveLayer(null, Paint()..color = Color.fromRGBO(0, 0, 0, t));
         }
-        glyph.paint(canvas, Offset(-glyph.width / 2, -glyph.height / 2));
+        final at = Offset(-ink.width / 2, -ink.height / 2);
+        halo.paint(canvas, at);
+        ink.paint(canvas, at);
         if (t < 1) canvas.restore();
         canvas.restore();
       }
@@ -215,87 +286,139 @@ class SolutionPainter extends CustomPainter {
       old.snapshot != snapshot ||
       old.reveal != reveal ||
       old.digitColor != digitColor ||
-      old.frameColor != frameColor;
+      old.frameColor != frameColor ||
+      old.solvedColor != solvedColor;
 }
 
-/// A line under the grid saying what the scanner is doing.
-class ScanStatusPill extends StatelessWidget {
-  const ScanStatusPill({
-    super.key,
-    required this.snapshot,
-    required this.stats,
-    required this.error,
-  });
+/// Corner marks in the middle of the frame while no grid is in view,
+/// showing where to hold the puzzle.
+class Viewfinder extends StatefulWidget {
+  const Viewfinder({super.key, required this.snapshot});
 
   final ValueListenable<ScanSnapshot> snapshot;
-  final ValueListenable<PipelineStats> stats;
-  final ValueListenable<String?> error;
+
+  @override
+  State<Viewfinder> createState() => _ViewfinderState();
+}
+
+class _ViewfinderState extends State<Viewfinder>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _pulse = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 1400),
+  );
+
+  @override
+  void initState() {
+    super.initState();
+    widget.snapshot.addListener(_onSnapshot);
+    _onSnapshot();
+  }
+
+  @override
+  void didUpdateWidget(Viewfinder old) {
+    super.didUpdateWidget(old);
+    if (old.snapshot != widget.snapshot) {
+      old.snapshot.removeListener(_onSnapshot);
+      widget.snapshot.addListener(_onSnapshot);
+      _onSnapshot();
+    }
+  }
+
+  bool get _searching => widget.snapshot.value.phase == ScanPhase.searching;
+
+  void _onSnapshot() {
+    // The pulse runs only while it is on screen.
+    if (_searching) {
+      if (!_pulse.isAnimating) _pulse.repeat(reverse: true);
+    } else {
+      _pulse.stop();
+    }
+  }
+
+  @override
+  void dispose() {
+    widget.snapshot.removeListener(_onSnapshot);
+    _pulse.dispose();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    return ListenableBuilder(
-      listenable: Listenable.merge([snapshot, stats, error]),
-      builder: (context, _) {
-        final s = snapshot.value;
-        final failure = error.value;
-        final (icon, color, text) = failure != null
-            ? (Icons.error_outline, scheme.error, 'Scanner unavailable')
-            : switch (s.phase) {
-                ScanPhase.searching => (
-                  Icons.center_focus_weak,
-                  scheme.outline,
-                  'Show a sudoku',
-                ),
-                ScanPhase.reading => (
-                  Icons.document_scanner_outlined,
-                  Colors.amber,
-                  'Reading the grid',
-                ),
-                ScanPhase.solved => (
-                  Icons.check_circle,
-                  const Color(0xFF00C853),
-                  'Solved',
-                ),
-              };
-        final rate = stats.value;
-        final timing = rate.processedPerSecond == 0
-            ? ''
-            : '  ·  ${rate.processedPerSecond} scans/s'
-                  '  ·  ${rate.latencyMillis.toStringAsFixed(0)} ms';
-        return DecoratedBox(
-          decoration: BoxDecoration(
-            color: Colors.black.withValues(alpha: 0.62),
-            borderRadius: BorderRadius.circular(999),
+    return IgnorePointer(
+      child: ValueListenableBuilder<ScanSnapshot>(
+        valueListenable: widget.snapshot,
+        builder: (context, _, child) => AnimatedOpacity(
+          opacity: _searching ? 1 : 0,
+          duration: const Duration(milliseconds: 200),
+          child: child,
+        ),
+        child: RepaintBoundary(
+          child: CustomPaint(
+            key: const ValueKey('viewfinder'),
+            painter: _ViewfinderPainter(_pulse),
+            size: Size.infinite,
           ),
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Icon(icon, size: 18, color: color),
-                const SizedBox(width: 8),
-                Text(
-                  '$text$timing',
-                  key: const ValueKey('scan-status'),
-                  style: const TextStyle(
-                    color: Colors.white,
-                    fontSize: 14,
-                    fontWeight: FontWeight.w500,
-                    fontFeatures: [FontFeature.tabularFigures()],
-                  ),
-                ),
-              ],
-            ),
-          ),
-        );
-      },
+        ),
+      ),
     );
   }
 }
 
-/// The overlay and status line for [pipeline], sized for a preview laid
-/// out in frame pixels.
+class _ViewfinderPainter extends CustomPainter {
+  _ViewfinderPainter(this.pulse) : super(repaint: pulse);
+
+  final Animation<double> pulse;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final t = Curves.easeInOut.transform(pulse.value);
+    final side = size.shortestSide * (0.66 + 0.02 * t);
+    final arm = side * 0.13;
+    final r = Rect.fromCenter(
+      center: size.center(Offset.zero),
+      width: side,
+      height: side,
+    );
+    final path = Path()
+      ..moveTo(r.left, r.top + arm)
+      ..lineTo(r.left, r.top)
+      ..lineTo(r.left + arm, r.top)
+      ..moveTo(r.right - arm, r.top)
+      ..lineTo(r.right, r.top)
+      ..lineTo(r.right, r.top + arm)
+      ..moveTo(r.right, r.bottom - arm)
+      ..lineTo(r.right, r.bottom)
+      ..lineTo(r.right - arm, r.bottom)
+      ..moveTo(r.left + arm, r.bottom)
+      ..lineTo(r.left, r.bottom)
+      ..lineTo(r.left, r.bottom - arm);
+    final width = size.shortestSide / 130;
+    final stroke = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeCap = StrokeCap.round
+      ..strokeJoin = StrokeJoin.round;
+    // Dark under light, so the marks show on any picture.
+    canvas.drawPath(
+      path,
+      stroke
+        ..strokeWidth = width * 1.9
+        ..color = Color.fromRGBO(0, 0, 0, 0.28),
+    );
+    canvas.drawPath(
+      path,
+      stroke
+        ..strokeWidth = width
+        ..color = Color.fromRGBO(255, 255, 255, 0.6 + 0.35 * t),
+    );
+  }
+
+  @override
+  bool shouldRepaint(_ViewfinderPainter old) => old.pulse != pulse;
+}
+
+/// What is drawn on the picture for [pipeline]: the solution, or the
+/// viewfinder while there is no grid. Laid out in frame pixels.
 class ScannerOverlay extends StatelessWidget {
   const ScannerOverlay({super.key, required this.pipeline});
 
@@ -303,33 +426,12 @@ class ScannerOverlay extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        // The preview is scaled to fit the window; keep the pill a
-        // constant share of it.
-        final scale = constraints.biggest.shortestSide / 520;
-        return Stack(
-          fit: StackFit.expand,
-          children: [
-            SolutionOverlay(snapshot: pipeline.snapshot),
-            Align(
-              alignment: Alignment.bottomCenter,
-              child: Padding(
-                padding: EdgeInsets.only(bottom: 14 * scale),
-                child: Transform.scale(
-                  scale: scale,
-                  alignment: Alignment.bottomCenter,
-                  child: ScanStatusPill(
-                    snapshot: pipeline.snapshot,
-                    stats: pipeline.stats,
-                    error: pipeline.error,
-                  ),
-                ),
-              ),
-            ),
-          ],
-        );
-      },
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        Viewfinder(snapshot: pipeline.snapshot),
+        SolutionOverlay(snapshot: pipeline.snapshot),
+      ],
     );
   }
 }
