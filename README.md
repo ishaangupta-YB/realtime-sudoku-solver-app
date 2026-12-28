@@ -117,7 +117,10 @@ keyPassword=...
 `storeFile` is absolute or relative to `app/android/`. In GitHub Actions,
 set the repository secrets `ANDROID_KEYSTORE_BASE64` (the `.jks` through
 `base64`), `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS` and
-`ANDROID_KEY_PASSWORD`; the workflow then writes the same file.
+`ANDROID_KEY_PASSWORD`; the workflow then writes the same file. A version tag
+without these secrets fails the Android job rather than publishing an APK
+signed with a runner's throwaway debug key, which later releases could not
+update.
 
 **macOS.** Without a team the app is signed ad hoc ("Sign to Run
 Locally"), with the sandbox, camera and user-selected-file entitlements.
