@@ -458,6 +458,31 @@ void main() {
     }
   });
 
+  test('a blank cell the looks split on keeps its answer', () {
+    final t = PuzzleTracker();
+    for (var i = 0; i < 6; i++) {
+      t.update(_reading(a), i * _frame);
+    }
+    final solution = solveSudoku(a).solution!;
+    // An entry elsewhere makes the page unsolvable; cell 3 is blank but
+    // misread in a third of the looks.
+    final wrong = Uint8List.fromList(a)..[2] = solution[2] % 9 + 1;
+    const gap = 2500000;
+    late ScanSnapshot s;
+    for (var i = 6; i < 30; i++) {
+      s = t.update(
+        _reading(wrong, misread: i % 3 == 0 ? {3: 7} : const {}),
+        gap + i * _frame,
+      );
+    }
+    for (var i = 30; i < 60; i++) {
+      s = t.update(_reading(wrong), gap + i * _frame);
+    }
+    expect(s.phase, ScanPhase.solved);
+    expect(s.displayedDigits[2], 0);
+    expect(s.displayedDigits[3], solution[3]);
+  });
+
   test('reset forgets everything', () {
     final t = PuzzleTracker();
     for (var i = 0; i < 6; i++) {
