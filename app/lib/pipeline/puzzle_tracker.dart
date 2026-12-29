@@ -144,6 +144,16 @@ class _Accepted {
     }
     return _Accepted(puzzle, merged, solution, open);
   }
+
+  /// This puzzle with [cells], which now show something, never drawn over.
+  _Accepted withPrinted(Set<int> cells) {
+    if (cells.every((i) => givens[i] != 0)) return this;
+    final merged = Uint8List.fromList(givens);
+    for (final i in cells) {
+      if (merged[i] == 0) merged[i] = solution[i];
+    }
+    return _Accepted(puzzle, merged, solution, open);
+  }
 }
 
 /// Turns per-frame readings into what may be shown.
@@ -167,6 +177,9 @@ class PuzzleTracker {
 
   final List<_Look> _looks = [];
   _Accepted? _accepted;
+
+  /// Cells the last vote found something in, null if it could not tell.
+  Set<int>? _printed;
   List<Point2>? _pose;
   int _poseTime = 0;
   int _lastSupport = 0;
@@ -300,6 +313,10 @@ class PuzzleTracker {
           // Same solution: cells filled in since are no longer drawn over.
           _accepted = current = current.withGivensOf(fresh);
         }
+      } else if (current != null && _printed != null) {
+        // Something written in since, even a wrong digit that leaves the
+        // page unsolvable, is not drawn over.
+        _accepted = current = current.withPrinted(_printed!);
       }
     }
 
@@ -427,6 +444,7 @@ class PuzzleTracker {
   /// read are right, a unique solution of that puzzle is the solution of
   /// the printed one.
   _Accepted? _attempt() {
+    _printed = null;
     final n = _looks.length;
     final puzzle = Uint8List(81);
     final givens = Uint8List(81);
@@ -460,6 +478,10 @@ class PuzzleTracker {
       givens[cell] = 10;
     }
     if (clues < config.minGivens) return null;
+    _printed = {
+      for (var cell = 0; cell < 81; cell++)
+        if (givens[cell] != 0) cell,
+    };
 
     final key = '${String.fromCharCodes(puzzle)}|$unsure';
     if (key == _lastAttempt) return null;
