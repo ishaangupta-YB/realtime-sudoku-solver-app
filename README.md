@@ -2,7 +2,7 @@
 
 Show a printed sudoku to the camera and the solution is drawn into the
 empty cells of the live picture, in the perspective of the page. One
-Flutter codebase for Android and macOS.
+Flutter codebase for Android, iPhone and macOS.
 
 | Solved, live video | Solved, still image (dark) |
 | --- | --- |
@@ -66,6 +66,9 @@ workflow artifacts (Actions > Release builds).
 - **Android** (arm64, Android 7.0 / API 24+):
   `adb install SudokuAR-android-arm64.apk`, or open the file on the
   device and allow installing from that source.
+- **iPhone and iPad** (iOS 15+): there is no download. iOS only runs apps
+  signed for the device, so build it yourself; see
+  [Run it on an iPhone](#run-it-on-an-iphone).
 
 ## Build from source
 
@@ -86,6 +89,37 @@ export JAVA_HOME=/path/to/jdk-21
 flutter build apk --release --target-platform android-arm64
 adb install build/app/outputs/flutter-apk/app-release.apk
 ```
+
+### Run it on an iPhone
+
+Needs a Mac with Xcode, a USB cable and an Apple Account. A free account
+is enough; its signature expires after 7 days, then run it again. AirDrop
+and Bluetooth cannot install an app on an iPhone.
+
+1. Connect the iPhone, unlock it and tap **Trust**.
+2. `cd app && flutter pub get && open ios/Runner.xcworkspace`.
+3. In Xcode > Settings > Accounts, add your Apple Account. Then select
+   Runner > target Runner > Signing & Capabilities and choose your team.
+   If Xcode says the bundle identifier is not available, change it to one
+   of your own.
+4. On the iPhone, turn on Settings > Privacy & Security > Developer Mode
+   and restart it. The setting appears once Xcode has seen the phone.
+5. `flutter devices` lists the phone; then
+   `flutter run --release -d <device id>`. The first build compiles OpenCV
+   and takes several minutes.
+6. If iOS refuses to open the app, trust your account under Settings >
+   General > VPN & Device Management and start it again.
+7. Allow the camera when asked.
+
+The release build stays on the phone and starts from the home screen
+without the cable. Choosing a team edits `project.pbxproj`; do not commit
+that. To install without a cable or share the app, use TestFlight, which
+needs a paid Apple Developer Program membership.
+
+In a simulator, which has no camera: `flutter run -d <simulator id>`, then
+play the bundled samples.
+
+### Android notes
 
 Only `android-arm64` is supported: on an Apple-silicon host the other
 ABIs fail to build, and the APK is restricted to `arm64-v8a`. With JDK 17
@@ -141,7 +175,8 @@ xcrun notarytool submit SudokuAR.zip --keychain-profile your-profile --wait
 xcrun stapler staple "$app"
 ```
 
-The bundle identifier is `com.ishaangupta.sudoku_ar` on both platforms.
+The bundle identifier is `com.ishaangupta.sudoku_ar` on Android and macOS,
+and `com.ishaangupta.sudokuAr` on iOS, which does not allow underscores.
 Xcode warns that an underscore is not a valid character in a macOS
 bundle identifier; the build and ad hoc signing work, App Store and
 notarization acceptance of it were not tested.
@@ -179,6 +214,11 @@ Android, x86_64 emulator (Android 15, KVM, software graphics), debug
 build: the app runs and solves, 34 of 40 photos solved, 0 wrong; sample
 video latency p50 289 ms. These are emulator numbers, not phone numbers.
 
+iOS simulator (iPhone 17, iOS 27.0, on the same Mac VM), debug build: 38 of
+40 photos solved, 0 wrong; sample video latency p50 21.9 ms, p95 40.9 ms.
+A simulator runs on the Mac's processor, so these are not iPhone numbers.
+See [docs/handoff/4.md](docs/handoff/4.md).
+
 ## What was and was not tested
 
 Tested:
@@ -196,11 +236,13 @@ Tested:
   inspected: package `com.ishaangupta.sudoku_ar`, label Sudoku AR, min
   SDK 24, `CAMERA` permission, camera hardware not required, native
   libraries for `arm64-v8a` only, the model and samples inside.
-- Both release builds in GitHub Actions.
+- The app in an iOS simulator: both samples and the 40 fixture photos. The
+  unsigned iPhone **release** build compiles.
+- The release builds in GitHub Actions.
 
 Not tested:
 
-- **A real camera, on either platform.** The build machine has none. The
+- **A real camera, on any platform.** The build machine has none. The
   camera path is covered only by tests with a fake camera platform, so
   permission prompts, autofocus, motion blur, rolling shutter and real
   lighting are unverified.
@@ -210,6 +252,8 @@ Not tested:
   was built and inspected, never started, and there are no phone frame
   rate or latency numbers. Front camera, the system file picker and
   rotation with a real accelerometer are unverified.
+- **A physical iPhone.** Signing, installing, the camera, the front camera,
+  rotation and the photo picker are unverified there.
 - macOS on Intel, Developer ID signing, notarization, the hardened
   runtime with a real team, and Gatekeeper on a downloaded copy.
 - Puzzles other than the 40 photos and the generated sample: handwritten
@@ -219,7 +263,7 @@ Not tested:
 
 | Path | Contents |
 | --- | --- |
-| `app/` | Flutter app (Android, macOS): sources, pipeline, AR overlay, UI |
+| `app/` | Flutter app (Android, iOS, macOS): sources, pipeline, AR overlay, UI |
 | `packages/sudoku_solver/` | Pure Dart solver and solution verifier |
 | `packages/sudoku_vision/` | OpenCV grid detection and digit recognition |
 | `ml/` | Training code for the digit classifier |

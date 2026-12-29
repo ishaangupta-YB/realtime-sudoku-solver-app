@@ -1,5 +1,5 @@
 name: sudoku_ar
-description: Real-time AR sudoku solver for Android and macOS.
+description: Real-time AR sudoku solver for Android, iOS and macOS.
 publish_to: none
 version: 0.1.0+1
 
@@ -38,6 +38,10 @@ flutter:
 hooks:
   user_defines:
     dartcv4:
+      # OpenCV 4.13 built for iOS 15 or later never opens a video file: its
+      # asynchronous track loading handles only the error case.
+      ios:
+        deployment_target: "14.0"
       include_modules:
         - imgproc
         - imgcodecs

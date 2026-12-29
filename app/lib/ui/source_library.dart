@@ -39,33 +39,36 @@ class DeviceSourceLibrary implements SourceLibrary {
     uniformTypeIdentifiers: ['public.image'],
   );
 
+  static final _usesPhotoPicker = Platform.isAndroid || Platform.isIOS;
+
   // On Android `file_selector` reads the whole file into memory, which a
   // long video does not survive; `image_picker` copies it to the cache
-  // directory instead, and the source deletes that copy when disposed.
+  // directory instead, and the source deletes that copy when disposed. On
+  // iOS it opens the photo library, where pictures live.
   @override
   Future<PreviewFrameSource?> open(SourceKind kind) async {
     switch (kind) {
       case SourceKind.camera:
         return CameraFrameSource();
       case SourceKind.video:
-        final file = Platform.isAndroid
+        final file = _usesPhotoPicker
             ? await ImagePicker().pickVideo(source: ImageSource.gallery)
             : await openFile(acceptedTypeGroups: const [_videos]);
         if (file == null) return null;
         return VideoFileFrameSource(
           file.path,
           label: file.name,
-          deleteOnDispose: Platform.isAndroid,
+          deleteOnDispose: _usesPhotoPicker,
         );
       case SourceKind.image:
-        final file = Platform.isAndroid
+        final file = _usesPhotoPicker
             ? await ImagePicker().pickImage(source: ImageSource.gallery)
             : await openFile(acceptedTypeGroups: const [_images]);
         if (file == null) return null;
         return StillImageFrameSource.file(
           file.path,
           label: file.name,
-          deleteOnDispose: Platform.isAndroid,
+          deleteOnDispose: _usesPhotoPicker,
         );
       case SourceKind.sampleImage:
         final data = await rootBundle.load(sampleImageAsset);

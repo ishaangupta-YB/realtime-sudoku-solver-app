@@ -141,3 +141,18 @@ GrayFrame grayFrameFromBgra({
     rotationDegrees: rotationDegrees,
   );
 }
+
+/// Flips [frame] left to right in place. The rows must be tightly packed, as
+/// [uprightGrayFrame] and [grayFrameFromBgra] make them.
+void mirrorTightFrame(GrayFrame frame) {
+  final luma = frame.luma;
+  for (var y = 0; y < frame.height; y++) {
+    var left = y * frame.rowStride;
+    var right = left + frame.width - 1;
+    while (left < right) {
+      final pixel = luma[left];
+      luma[left++] = luma[right];
+      luma[right--] = pixel;
+    }
+  }
+}

@@ -10,7 +10,15 @@ import 'package:sudoku_vision/sudoku_vision.dart';
 import '../support/fake_camera_platform.dart';
 
 void main() {
-  test('only an Android front camera preview is un-mirrored', () {
+  test('only a phone front camera preview is un-mirrored', () {
+    expect(
+      previewIsMirrored(TargetPlatform.iOS, CameraLensDirection.front),
+      isTrue,
+    );
+    expect(
+      previewIsMirrored(TargetPlatform.iOS, CameraLensDirection.back),
+      isFalse,
+    );
     expect(
       previewIsMirrored(TargetPlatform.android, CameraLensDirection.front),
       isTrue,
@@ -201,6 +209,30 @@ void main() {
       expect(frames[1].luma, [3, 6, 2, 5, 1, 4]);
       expect(tablet.frameSize.value, const Size(2, 3));
     });
+
+    for (final (camera, luma) in const [
+      (FakeCameraPlatform.backCamera, [1, 2, 3, 4, 5, 6]),
+      (FakeCameraPlatform.frontCamera, [3, 2, 1, 6, 5, 4]),
+    ]) {
+      test('emits iOS ${camera.name} camera frames upright and '
+          'un-mirrored', () async {
+        debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+        addTearDown(() => debugDefaultTargetPlatformOverride = null);
+        platform.cameras = [camera];
+        final phone = CameraFrameSource();
+        addTearDown(phone.dispose);
+        await phone.start();
+        final frames = <GrayFrame>[];
+        final subscription = phone.frames.listen(frames.add);
+        addTearDown(subscription.cancel);
+
+        platform.emitLuma([1, 2, 3, 0, 4, 5, 6, 0], width: 3, height: 2);
+        await pumpEventQueue();
+        expect(frames.single.luma, luma);
+        expect(phone.frameSize.value, const Size(3, 2));
+        debugDefaultTargetPlatformOverride = null;
+      });
+    }
 
     test('does not rotate desktop camera frames', () async {
       // camera_desktop always reports landscapeLeft.
