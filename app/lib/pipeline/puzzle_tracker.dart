@@ -178,7 +178,7 @@ class PuzzleTracker {
   final List<_Look> _looks = [];
   _Accepted? _accepted;
 
-  /// Cells the last vote found something in, null if it could not tell.
+  /// Cells the last vote read a digit in, null if it could not tell.
   Set<int>? _printed;
   List<Point2>? _pose;
   int _poseTime = 0;
@@ -480,7 +480,7 @@ class PuzzleTracker {
     if (clues < config.minGivens) return null;
     _printed = {
       for (var cell = 0; cell < 81; cell++)
-        if (givens[cell] != 0) cell,
+        if (puzzle[cell] != 0) cell,
     };
 
     final key = '${String.fromCharCodes(puzzle)}|$unsure';
