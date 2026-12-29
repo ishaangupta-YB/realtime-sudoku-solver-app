@@ -83,11 +83,11 @@ GrayFrame? grayFrameFromCameraImage(CameraImage image, int rotationDegrees) {
   }
 }
 
-/// The live camera, through the `camera` plugin: CameraX on Android and
-/// AVFoundation (via `camera_desktop`) on macOS.
+/// The live camera, through the `camera` plugin: CameraX on Android,
+/// AVFoundation on iOS and (via `camera_desktop`) on macOS.
 class CameraFrameSource implements PreviewFrameSource {
-  /// [displayRotation] defaults to asking Android for it. Desktop cameras
-  /// deliver upright frames, so nothing is asked there.
+  /// [displayRotation] defaults to asking Android for it. iOS and desktop
+  /// cameras deliver upright frames, so nothing is asked there.
   CameraFrameSource({
     this.resolution = ResolutionPreset.high,
     DisplayRotationReader? displayRotation,
@@ -242,14 +242,21 @@ class CameraFrameSource implements PreviewFrameSource {
 
   void _onImage(CameraController controller, CameraImage image) {
     if (_disposed || !identical(controller, _controller.value)) return;
-    final rotation = cameraFrameRotation(
-      sensorOrientation: controller.description.sensorOrientation,
-      displayRotation: _displayRotation,
-      lensDirection: controller.description.lensDirection,
-    );
+    final lens = controller.description.lensDirection;
+    // iOS reports how the sensor is mounted but turns the frames itself.
+    final rotation = defaultTargetPlatform == TargetPlatform.iOS
+        ? 0
+        : cameraFrameRotation(
+            sensorOrientation: controller.description.sensorOrientation,
+            displayRotation: _displayRotation,
+            lensDirection: lens,
+          );
     final GrayFrame? frame;
     try {
       frame = grayFrameFromCameraImage(image, rotation);
+      if (frame != null && framesAreMirrored(defaultTargetPlatform, lens)) {
+        mirrorTightFrame(frame);
+      }
     } on ArgumentError {
       return; // A malformed frame is dropped; the next one will do.
     }
@@ -295,7 +302,7 @@ class CameraFrameSource implements PreviewFrameSource {
           return const SizedBox.expand();
         }
         final preview = CameraPreview(controller);
-        // Frames are not mirrored, so the preview must not be either, or
+        // Emitted frames are not mirrored, so the preview must not be either, or
         // the overlay would land on the wrong cells.
         return previewIsMirrored(
               defaultTargetPlatform,
@@ -321,14 +328,23 @@ class CameraFrameSource implements PreviewFrameSource {
 }
 
 /// Whether the camera plugin shows this camera's preview like a mirror.
-/// Android does so for a front camera; the frames it streams are not
-/// mirrored.
+/// Android and iOS do so for a front camera.
 @visibleForTesting
 bool previewIsMirrored(
   TargetPlatform platform,
   CameraLensDirection lensDirection,
 ) =>
-    platform == TargetPlatform.android &&
+    (platform == TargetPlatform.android || platform == TargetPlatform.iOS) &&
+    lensDirection == CameraLensDirection.front;
+
+/// Whether the frames the plugin streams are mirrored too, which would flip
+/// every digit. Only iOS does so, for a front camera.
+@visibleForTesting
+bool framesAreMirrored(
+  TargetPlatform platform,
+  CameraLensDirection lensDirection,
+) =>
+    platform == TargetPlatform.iOS &&
     lensDirection == CameraLensDirection.front;
 
 /// Keeps [preferred] when it is still attached, else takes the back camera,
