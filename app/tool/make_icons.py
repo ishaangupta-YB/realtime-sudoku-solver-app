@@ -1,4 +1,4 @@
-"""Draws the app icon and writes every size macOS and Android need.
+"""Draws the app icon and writes every size macOS, iOS and Android need.
 
 Run from app/: python3 tool/make_icons.py   (needs Pillow)
 The icon is drawn from shapes only, so it carries no third-party licence.
@@ -73,6 +73,12 @@ def save(img, path, size):
 mac = tile(100 / 1024, 185 / 1024, 0.44)
 for size in (16, 32, 64, 128, 256, 512, 1024):
     save(mac, Path(f"macos/Runner/Assets.xcassets/AppIcon.appiconset/app_icon_{size}.png"), size)
+
+# iOS rounds the corners itself and refuses an icon with transparency.
+ios = tile(0, 0, 0.5).convert("RGB")
+for path in Path("ios/Runner/Assets.xcassets/AppIcon.appiconset").glob("*.png"):
+    points, factor = path.stem.removeprefix("Icon-App-").split("@")
+    save(ios, path, round(float(points.split("x")[0]) * int(factor.removesuffix("x"))))
 
 res = Path("android/app/src/main/res")
 legacy = tile(0.04, 0.2, 0.5)
