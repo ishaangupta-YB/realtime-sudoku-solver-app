@@ -294,7 +294,15 @@ class CameraFrameSource implements PreviewFrameSource {
         if (controller == null || !controller.value.isInitialized) {
           return const SizedBox.expand();
         }
-        return CameraPreview(controller);
+        final preview = CameraPreview(controller);
+        // Frames are not mirrored, so the preview must not be either, or
+        // the overlay would land on the wrong cells.
+        return previewIsMirrored(
+              defaultTargetPlatform,
+              controller.description.lensDirection,
+            )
+            ? Transform.flip(flipX: true, child: preview)
+            : preview;
       },
     );
   }
@@ -311,6 +319,17 @@ class CameraFrameSource implements PreviewFrameSource {
     _cameraCount.dispose();
   }
 }
+
+/// Whether the camera plugin shows this camera's preview like a mirror.
+/// Android does so for a front camera; the frames it streams are not
+/// mirrored.
+@visibleForTesting
+bool previewIsMirrored(
+  TargetPlatform platform,
+  CameraLensDirection lensDirection,
+) =>
+    platform == TargetPlatform.android &&
+    lensDirection == CameraLensDirection.front;
 
 /// Keeps [preferred] when it is still attached, else takes the back camera,
 /// else the first one.
