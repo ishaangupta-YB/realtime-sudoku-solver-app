@@ -40,12 +40,22 @@ android {
         versionName = flutter.versionName
     }
 
-    // The Dart code and OpenCV are built for arm64 only. Plugins ship small
-    // libraries for other ABIs; with them the APK would install on those
-    // devices and crash at start.
-    packaging {
-        jniLibs {
-            excludes += setOf("lib/armeabi-v7a/**", "lib/x86/**", "lib/x86_64/**")
+    // The Dart code and OpenCV are built only for the ABIs named by
+    // `--target-platform`. Plugins ship small libraries for the others;
+    // with them the APK would install on those devices and crash at start.
+    val abiOfPlatform = mapOf(
+        "android-arm" to "armeabi-v7a",
+        "android-arm64" to "arm64-v8a",
+        "android-x86" to "x86",
+        "android-x64" to "x86_64",
+    )
+    val builtAbis = (project.findProperty("target-platform") as String?)
+        ?.split(",")?.mapNotNull { abiOfPlatform[it.trim()] }.orEmpty()
+    if (builtAbis.isNotEmpty()) {
+        packaging {
+            jniLibs {
+                excludes += (abiOfPlatform.values - builtAbis.toSet()).map { "lib/$it/**" }
+            }
         }
     }
 
