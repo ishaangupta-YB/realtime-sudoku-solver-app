@@ -458,6 +458,25 @@ void main() {
     }
   });
 
+  test('a faint entry beside a wrong one is not drawn over', () {
+    final t = PuzzleTracker();
+    for (var i = 0; i < 6; i++) {
+      t.update(_reading(a), i * _frame);
+    }
+    final solution = solveSudoku(a).solution!;
+    final wrong = Uint8List.fromList(a)
+      ..[2] = solution[2] % 9 + 1
+      ..[3] = solution[3];
+    const gap = 2500000;
+    late ScanSnapshot s;
+    for (var i = 6; i < 30; i++) {
+      s = t.update(_reading(wrong, unsure: {3: 0.6}), gap + i * _frame);
+    }
+    expect(s.phase, ScanPhase.solved);
+    expect(s.displayedDigits[2], 0);
+    expect(s.displayedDigits[3], 0);
+  });
+
   test('a blank cell the looks split on keeps its answer', () {
     final t = PuzzleTracker();
     for (var i = 0; i < 6; i++) {
