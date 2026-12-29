@@ -4,7 +4,8 @@
 //   tool/run_app_test.sh            # see there for what it sets up
 //
 // Results and screenshots go to `sudoku_ar_run/` under the system
-// temporary directory (inside the app's container on macOS).
+// temporary directory (inside the app's container on macOS), or under
+// RUN_ROOT when that is defined.
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
@@ -39,12 +40,17 @@ class _Library implements SourceLibrary {
 const _samplePuzzle =
     '607009000580104003000003875000200006051000004000941300000012038005300120000800000';
 
-final _out = Directory('${Directory.systemTemp.path}/sudoku_ar_run');
+/// Where fixtures are read and results written. The iOS simulator can use a
+/// directory of the Mac it runs on.
+const _givenRoot = String.fromEnvironment('RUN_ROOT');
+final _root = _givenRoot.isEmpty ? Directory.systemTemp.path : _givenRoot;
+
+final _out = Directory('$_root/sudoku_ar_run');
 
 /// Fixtures always photographed: the page that lies sideways.
 const _alwaysShot = {'wichtounet_image1024'};
 
-final _fixtures = Directory('${Directory.systemTemp.path}/sudoku_ar_fixtures');
+final _fixtures = Directory('$_root/sudoku_ar_fixtures');
 
 Uint8List _cells(String s) =>
     Uint8List.fromList([for (final c in s.codeUnits) c - 48]);

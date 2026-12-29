@@ -53,6 +53,27 @@ jobs:
           path: SudokuAR-macos.zip
           if-no-files-found: error
 
+  # Unsigned, so it cannot be installed; this only proves that it builds.
+  ios:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: 3.50.1
+          cache: true
+      - run: brew install cmake ninja
+      - name: Build
+        working-directory: app
+        run: |
+          flutter pub get
+          for attempt in 1 2 3; do
+            flutter build ios --release --no-codesign && break
+            test "$attempt" = 3 && exit 1
+            sleep 60
+          done
+
   android:
     runs-on: macos-latest
     steps:
