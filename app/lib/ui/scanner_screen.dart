@@ -149,6 +149,10 @@ class _ScannerScreenState extends State<ScannerScreen>
     final source = _source;
     if (source == null) {
       await _select(_kind ?? widget.initialSource);
+    } else if (source.state.value.error?.kind ==
+        SourceErrorKind.unreadableFile) {
+      // The same file would fail again: let the user pick another.
+      await _select(_kind ?? widget.initialSource);
     } else {
       await source.start();
     }
@@ -334,6 +338,8 @@ class _Stage extends StatelessWidget {
   }
 }
 
+const double _bannerReserve = 72;
+
 class _Preview extends StatelessWidget {
   const _Preview({
     required this.source,
@@ -358,17 +364,24 @@ class _Preview extends StatelessWidget {
           fit: StackFit.expand,
           children: [
             if (size != null)
-              FittedBox(
-                key: const ValueKey('preview'),
-                child: SizedBox.fromSize(
-                  size: size,
-                  child: Stack(
-                    fit: StackFit.expand,
-                    children: [
-                      source.buildPreview(context),
-                      if (overlayBuilder != null)
-                        overlayBuilder!(context, source),
-                    ],
+              Padding(
+                // Keeps the picture clear of the status banner, which would
+                // otherwise cover the grid's bottom row in a small window.
+                padding: EdgeInsets.only(
+                  bottom: hudBuilder == null ? 0 : _bannerReserve,
+                ),
+                child: FittedBox(
+                  key: const ValueKey('preview'),
+                  child: SizedBox.fromSize(
+                    size: size,
+                    child: Stack(
+                      fit: StackFit.expand,
+                      children: [
+                        source.buildPreview(context),
+                        if (overlayBuilder != null)
+                          overlayBuilder!(context, source),
+                      ],
+                    ),
                   ),
                 ),
               ),
@@ -502,7 +515,10 @@ class _Problem extends StatelessWidget {
               if (error.detail != null) ...[
                 const SizedBox(height: 8),
                 Text(
-                  error.detail!,
+                  error.detail!.replaceFirst(
+                    RegExp(r'^\w*(Exception|Error):\s*'),
+                    '',
+                  ),
                   key: const ValueKey('error-detail'),
                   textAlign: TextAlign.center,
                   maxLines: 3,
@@ -521,8 +537,12 @@ class _Problem extends StatelessWidget {
                   FilledButton.icon(
                     key: const ValueKey('retry'),
                     onPressed: onRetry,
-                    icon: const Icon(Icons.refresh_rounded),
-                    label: const Text('Try again'),
+                    icon: Icon(
+                      showSample
+                          ? Icons.refresh_rounded
+                          : Icons.folder_open_rounded,
+                    ),
+                    label: Text(showSample ? 'Try again' : 'Choose another'),
                   ),
                   if (showSample)
                     OutlinedButton.icon(

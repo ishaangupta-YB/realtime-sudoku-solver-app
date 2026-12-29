@@ -185,6 +185,14 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('This file could not be read'), findsOneWidget);
     expect(find.byKey(const ValueKey('use-sample')), findsNothing);
+
+    // Retrying asks for another file instead of reading the same one.
+    final before = library.opened.length;
+    expect(find.text('Choose another'), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('retry')));
+    await tester.pumpAndSettle();
+    expect(library.opened, hasLength(before + 1));
+    expect(library.opened.last.$1, SourceKind.video);
   });
 
   testWidgets('shows a source that cannot be opened at all', (tester) async {
