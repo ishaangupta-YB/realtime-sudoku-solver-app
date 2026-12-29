@@ -17,14 +17,23 @@ dependencies:
     path: ../packages/sudoku_solver
   sudoku_vision:
     path: ../packages/sudoku_vision
+  file_selector: ^1.1.0
+  camera_platform_interface: ^2.15.1
+  image_picker: ^1.2.4
 
 dev_dependencies:
   flutter_test:
     sdk: flutter
+  integration_test:
+    sdk: flutter
   flutter_lints: ^6.0.0
+  plugin_platform_interface: ^2.1.8
 
 flutter:
   uses-material-design: true
+  assets:
+    - assets/samples/sudoku.jpg
+    - assets/samples/sudoku.mp4
 
 hooks:
   user_defines:
@@ -33,3 +42,4 @@ hooks:
         - imgproc
         - imgcodecs
         - dnn
+        - videoio
