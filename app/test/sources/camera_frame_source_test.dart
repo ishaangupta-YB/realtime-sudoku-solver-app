@@ -10,6 +10,21 @@ import 'package:sudoku_vision/sudoku_vision.dart';
 import '../support/fake_camera_platform.dart';
 
 void main() {
+  test('only an Android front camera preview is un-mirrored', () {
+    expect(
+      previewIsMirrored(TargetPlatform.android, CameraLensDirection.front),
+      isTrue,
+    );
+    expect(
+      previewIsMirrored(TargetPlatform.android, CameraLensDirection.back),
+      isFalse,
+    );
+    expect(
+      previewIsMirrored(TargetPlatform.macOS, CameraLensDirection.front),
+      isFalse,
+    );
+  });
+
   TestWidgetsFlutterBinding.ensureInitialized();
 
   group('cameraFrameRotation', () {
