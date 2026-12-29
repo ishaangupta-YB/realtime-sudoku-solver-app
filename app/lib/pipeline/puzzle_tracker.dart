@@ -178,7 +178,8 @@ class PuzzleTracker {
   final List<_Look> _looks = [];
   _Accepted? _accepted;
 
-  /// Cells the last vote read a digit in, null if it could not tell.
+  /// Cells the looks of the last vote agree are not blank, whatever they
+  /// read there. Null if the vote could not tell.
   Set<int>? _printed;
   List<Point2>? _pose;
   int _poseTime = 0;
@@ -449,6 +450,7 @@ class PuzzleTracker {
     final puzzle = Uint8List(81);
     final givens = Uint8List(81);
     final unsure = <int>{};
+    final occupied = <int>{};
     final counts = Uint8List(10);
     final sure = Float64List(10);
     var clues = 0;
@@ -464,6 +466,7 @@ class PuzzleTracker {
       for (var v = 1; v < 10; v++) {
         if (counts[v] > counts[best]) best = v;
       }
+      if (n - counts[0] >= config.stableShare * n) occupied.add(cell);
       final agreed = counts[best] >= config.stableShare * n;
       if (agreed && best == 0) continue;
       if (agreed && sure[best] >= config.minConfidence * counts[best]) {
@@ -478,10 +481,7 @@ class PuzzleTracker {
       givens[cell] = 10;
     }
     if (clues < config.minGivens) return null;
-    _printed = {
-      for (var cell = 0; cell < 81; cell++)
-        if (puzzle[cell] != 0) cell,
-    };
+    _printed = occupied;
 
     final key = '${String.fromCharCodes(puzzle)}|$unsure';
     if (key == _lastAttempt) return null;
