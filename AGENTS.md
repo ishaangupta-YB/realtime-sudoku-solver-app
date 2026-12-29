@@ -45,5 +45,11 @@ dart format . && flutter analyze && flutter test
   pubspec of the package being built. `dnn` is off unless listed there.
 - On Apple silicon build Android with `--target-platform android-arm64`. The
   x86_64 ABI fails there because the NDK's `yasm` is an Intel binary.
+- Keep `hooks.user_defines.dartcv4.ios.deployment_target` in
+  `app/pubspec.yaml` at 14.0: OpenCV 4.13 built for iOS 15 or later cannot
+  open video files.
+- Test the app in an iOS simulator with `app/tool/run_app_test_ios.sh`.
+- iOS camera access needs `NSCameraUsageDescription` in
+  `app/ios/Runner/Info.plist`.
 - macOS camera access needs `NSCameraUsageDescription` and the
   `com.apple.security.device.camera` entitlement.

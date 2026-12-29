@@ -21,8 +21,8 @@ FrameSource -> GrayFrame -> GridDetector -> GridDetection
 
 ## Choices
 
-- **Flutter**: one codebase with native Android and macOS desktop targets.
-- **OpenCV via `opencv_dart`**: FFI bindings, same code on both platforms.
+- **Flutter**: one codebase with native Android, iOS and macOS desktop targets.
+- **OpenCV via `opencv_dart`**: FFI bindings, same code on every platform.
 - **Classical grid detection**: the grid is one large quadrilateral, so
   thresholding and contour search are enough and cheap. Revisit only if
   fixture accuracy is not good enough.
@@ -31,4 +31,15 @@ FrameSource -> GrayFrame -> GridDetector -> GridDetection
 
 ## Platform support
 
-Android (arm64) and macOS 12+.
+Android (arm64), iOS 15+ and macOS 12+.
+
+What differs in the camera frames:
+
+| | Rotation | Front camera |
+| --- | --- | --- |
+| Android | Turned upright by the app | Preview mirrored, frames not |
+| iOS | Already upright | Preview and frames mirrored |
+| macOS | Already upright | Neither (mirroring is switched off) |
+
+`CameraFrameSource` evens these out, so later stages always get upright,
+un-mirrored frames that match the preview.
