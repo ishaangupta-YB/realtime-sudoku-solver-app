@@ -436,6 +436,28 @@ void main() {
     _expectShowsSolutionOf(s, filled);
   });
 
+  test('a wrong entry is not drawn over', () {
+    final t = PuzzleTracker();
+    for (var i = 0; i < 6; i++) {
+      t.update(_reading(a), i * _frame);
+    }
+    final solution = solveSudoku(a).solution!;
+    final wrong = Uint8List.fromList(a)..[2] = solution[2] % 9 + 1;
+    expect(solveSudoku(wrong).status, isNot(SolveStatus.solved));
+    // The writing hand hides the page until the earlier looks are too old
+    // to vote, but not so long that the puzzle is forgotten.
+    const gap = 2500000;
+    late ScanSnapshot s;
+    for (var i = 6; i < 30; i++) {
+      s = t.update(_reading(wrong), gap + i * _frame);
+    }
+    expect(s.phase, ScanPhase.solved);
+    final shown = s.displayedDigits;
+    for (var i = 0; i < 81; i++) {
+      expect(shown[i], wrong[i] == 0 ? solution[i] : 0, reason: 'cell $i');
+    }
+  });
+
   test('reset forgets everything', () {
     final t = PuzzleTracker();
     for (var i = 0; i < 6; i++) {
