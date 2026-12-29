@@ -55,3 +55,12 @@ Tick an item only when it is merged-ready with tests passing.
 - [x] Android build and device or emulator run (emulator only, see `docs/handoff/3C.md`; no physical phone yet)
 - [x] Release builds: APK and macOS app
 - [x] README with usage, screenshots and measured results
+
+## Phase 4: iPhone (`app/ios/`)
+
+- [x] iOS target: signing left to the user, permissions, icons
+- [x] Upright, un-mirrored frames from the iOS cameras (unit tests only)
+- [x] Video files open on iOS
+- [x] Simulator run over the samples and all fixtures
+- [x] iPhone release build in CI (unsigned)
+- [ ] Run on a physical iPhone with the live camera
