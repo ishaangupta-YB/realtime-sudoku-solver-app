@@ -19,14 +19,19 @@ class _Pass {
 
 /// Contour-based detector.
 ///
-/// The frame is shrunk to [workSize], binarised with an adaptive threshold
-/// and searched for large outer contours whose convex hull is a quadrilateral.
+/// The frame is shrunk to [workSize] and searched; if that finds nothing it is
+/// searched again at up to [fineSize], where the hairlines of a grid that is
+/// small in the frame survive. Each search binarises with an adaptive threshold
+/// and looks for large outer contours whose convex hull is a quadrilateral.
 /// Each candidate has its sides fitted to the contour, then to the gray-level
 /// outer edge of the border, and is accepted only if the rectified binary
 /// image shows the lines of a 9x9 grid and nothing finer.
 class ClassicalGridDetector implements GridDetector {
   /// Longest side of the image the search runs on.
   static const int workSize = 640;
+
+  /// Longest side of the image of the second search.
+  static const int fineSize = 1280;
 
   /// Side of the rectified binary image used for scoring, minus one.
   static const int _scoreSide = 252;
@@ -38,14 +43,23 @@ class ClassicalGridDetector implements GridDetector {
     _Pass(3, 4, 3),
     _Pass(5, 7, 3),
     _Pass(3, 2, 5),
+    _Pass(5, 2, 3),
   ];
 
-  static const double _minAreaFraction = 0.08;
+  /// The second search is for small grids in good focus; what rescues broken
+  /// borders is left to the first.
+  static const List<_Pass> _finePasses = [_Pass(5, 7, 0), _Pass(3, 4, 3)];
+
+  static const double _minAreaFraction = 0.02;
+
+  /// Side of the smallest grid worth finding, in frame pixels: below this the
+  /// digits are too small to read.
+  static const double _minSide = 140;
   static const int _candidatesPerPass = 12;
   static const double _minHullFill = 0.85;
-  static const double _minSideRatio = 0.45;
-  static const double _minOppositeRatio = 0.6;
-  static const double _maxCornerCos = 0.5;
+  static const double _minSideRatio = 0.3;
+  static const double _minOppositeRatio = 0.4;
+  static const double _maxCornerCos = 0.7;
   static const int _minOnLines = 135;
   static const int _maxBetweenLines = 16;
   static const double _maxDensity = 0.33;
@@ -86,92 +100,123 @@ class ClassicalGridDetector implements GridDetector {
         }
       }
 
-      final scale = math.min(1.0, workSize / math.max(fw, fh));
-      final small = scale < 1
-          ? keep(
-              cv.resize(full, (
-                (fw * scale).round(),
-                (fh * scale).round(),
-              ), interpolation: cv.INTER_AREA),
-            )
-          : full;
-      final w = small.cols, h = small.rows;
-      final smooth = keep(cv.gaussianBlur(small, (3, 3), 0));
-      final edgeImage = _Gray(Uint8List.fromList(smooth.data), w, h);
-      final minArea = _minAreaFraction * w * h;
-      final blockSize = math.max(11, (math.max(w, h) * 0.045).toInt() | 1);
-
-      final blurred = <int, cv.Mat>{3: smooth};
-      for (final pass in _passes) {
-        final src = blurred[pass.blur] ??= keep(
-          cv.gaussianBlur(small, (pass.blur, pass.blur), 0),
-        );
-        final bin = keep(
-          cv.adaptiveThreshold(
-            src,
-            255,
-            cv.ADAPTIVE_THRESH_GAUSSIAN_C,
-            cv.THRESH_BINARY_INV,
-            blockSize,
-            pass.offset,
-          ),
-        );
-        var search = bin;
-        if (pass.dilate > 0) {
-          final kernel = keep(
-            cv.getStructuringElement(cv.MORPH_RECT, (pass.dilate, pass.dilate)),
-          );
-          search = keep(cv.dilate(bin, kernel));
-        }
-
-        final (contours, hierarchy) = cv.findContours(
-          search,
-          cv.RETR_LIST,
-          cv.CHAIN_APPROX_NONE,
-        );
-        try {
-          // A contour enclosing minArea has at least this many boundary
-          // pixels; skipping shorter ones avoids an area call per speck.
-          final minPoints = 2 * math.sqrt(minArea);
-          final candidates = <(double, cv.VecPoint)>[];
-          for (final c in contours) {
-            if (c.length < minPoints) continue;
-            final area = cv.contourArea(c);
-            if (area >= minArea) candidates.add((area, c));
-          }
-          candidates.sort((a, b) => b.$1.compareTo(a.$1));
-
-          for (final (_, contour) in candidates.take(_candidatesPerPass)) {
-            final quad = _locate(
-              contour,
-              edgeImage,
-              inset: pass.dilate > 0 ? (pass.dilate - 1) / 2 : 0,
-            );
-            if (quad == null || !_plausibleShape(quad, w, h)) continue;
-            if (!_looksLikeSudoku(quad, search, bin)) continue;
-
-            // Undo the resize: pixel centres sit at integer coordinates.
-            final sx = fw / w, sy = fh / h;
-            final corners = [
-              for (final p in quad)
-                Vec2((p.x + 0.5) * sx - 0.5, (p.y + 0.5) * sy - 0.5),
-            ];
-            return GridDetection(
-              corners: [for (final p in corners) Point2(p.x, p.y)],
-              warped: _warp(full, corners, warpedSize, warpedSize.toDouble()),
-            );
-          }
-        } finally {
-          contours.dispose();
-          hierarchy.dispose();
-        }
-      }
-      return null;
+      final longest = math.max(fw, fh);
+      final corners =
+          _search(full, math.min(1.0, workSize / longest), _passes, keep) ??
+          // Not worth it when the first search already saw nearly every pixel.
+          (longest > workSize * 1.25
+              ? _search(
+                  full,
+                  math.min(1.0, fineSize / longest),
+                  _finePasses,
+                  keep,
+                )
+              : null);
+      if (corners == null) return null;
+      return GridDetection(
+        corners: [for (final p in corners) Point2(p.x, p.y)],
+        warped: _warp(full, corners, warpedSize, warpedSize.toDouble()),
+      );
     } finally {
       for (final m in owned) {
         m.dispose();
       }
     }
+  }
+
+  /// Looks for a grid in [full] shrunk by [scale]. Corners are in the pixels
+  /// of [full].
+  List<Vec2>? _search(
+    cv.Mat full,
+    double scale,
+    List<_Pass> passes,
+    cv.Mat Function(cv.Mat) keep,
+  ) {
+    final fw = full.cols, fh = full.rows;
+    final small = scale < 1
+        ? keep(
+            cv.resize(full, (
+              (fw * scale).round(),
+              (fh * scale).round(),
+            ), interpolation: cv.INTER_AREA),
+          )
+        : full;
+    final w = small.cols, h = small.rows;
+    final smooth = keep(cv.gaussianBlur(small, (3, 3), 0));
+    final edgeImage = _Gray(Uint8List.fromList(smooth.data), w, h);
+    final minArea = math.max(
+      _minAreaFraction * w * h,
+      math.pow(_minSide * scale, 2).toDouble(),
+    );
+    // Never wider than the first search needs: a larger one is slow, and the
+    // grids only the second search finds have small cells.
+    final blockSize = math.max(
+      11,
+      (math.min(workSize, math.max(w, h)) * 0.045).toInt() | 1,
+    );
+
+    final blurred = <int, cv.Mat>{3: smooth};
+    for (final pass in passes) {
+      final src = blurred[pass.blur] ??= keep(
+        cv.gaussianBlur(small, (pass.blur, pass.blur), 0),
+      );
+      final bin = keep(
+        cv.adaptiveThreshold(
+          src,
+          255,
+          cv.ADAPTIVE_THRESH_GAUSSIAN_C,
+          cv.THRESH_BINARY_INV,
+          blockSize,
+          pass.offset,
+        ),
+      );
+      var search = bin;
+      if (pass.dilate > 0) {
+        final kernel = keep(
+          cv.getStructuringElement(cv.MORPH_RECT, (pass.dilate, pass.dilate)),
+        );
+        search = keep(cv.dilate(bin, kernel));
+      }
+
+      final (contours, hierarchy) = cv.findContours(
+        search,
+        cv.RETR_LIST,
+        cv.CHAIN_APPROX_NONE,
+      );
+      try {
+        // A contour enclosing minArea has at least this many boundary
+        // pixels; skipping shorter ones avoids an area call per speck.
+        final minPoints = 2 * math.sqrt(minArea);
+        final candidates = <(double, cv.VecPoint)>[];
+        for (final c in contours) {
+          if (c.length < minPoints) continue;
+          final area = cv.contourArea(c);
+          if (area >= minArea) candidates.add((area, c));
+        }
+        candidates.sort((a, b) => b.$1.compareTo(a.$1));
+
+        for (final (_, contour) in candidates.take(_candidatesPerPass)) {
+          final quad = _locate(
+            contour,
+            edgeImage,
+            inset: pass.dilate > 0 ? (pass.dilate - 1) / 2 : 0,
+          );
+          if (quad == null || !_plausibleShape(quad, w, h, minArea)) continue;
+          if (!_looksLikeSudoku(quad, search, bin)) continue;
+
+          // Undo the resize: pixel centres sit at integer coordinates.
+          final sx = fw / w, sy = fh / h;
+          return [
+            for (final p in quad)
+              Vec2((p.x + 0.5) * sx - 0.5, (p.y + 0.5) * sy - 0.5),
+          ];
+        }
+      } finally {
+        contours.dispose();
+        hierarchy.dispose();
+      }
+    }
+    return null;
   }
 
   /// Corners of the grid outlined by [contour], ordered TL, TR, BR, BL.
@@ -310,6 +355,7 @@ class ClassicalGridDetector implements GridDetector {
     const steps = 24;
     final buf = Float64List(2 * steps);
     final kept = Float64List(2 * steps);
+    final limit = 0.05 * math.sqrt(math.max(1.0, polygonArea(start)));
     for (final (outer, inner) in const [(0.03, 0.012), (0.012, 0.008)]) {
       final centre = centroid(q);
       final next = <Vec2>[];
@@ -353,14 +399,13 @@ class ClassicalGridDetector implements GridDetector {
           lines.add(line ?? Line2(a, u));
         }
         final p = intersect(lines[0], lines[1]);
-        if (p == null) return start;
+        // Checked on every round: sides that come out nearly parallel meet
+        // thousands of pixels away, and the next round would sample all the
+        // way there.
+        if (p == null || (p - start[i]).length > limit) return start;
         next.add(p);
       }
       q = next;
-    }
-    final limit = 0.05 * math.sqrt(math.max(1.0, polygonArea(start)));
-    for (var i = 0; i < 4; i++) {
-      if ((q[i] - start[i]).length > limit) return start;
     }
     return q;
   }
@@ -394,8 +439,8 @@ class ClassicalGridDetector implements GridDetector {
     return p + normal * o;
   }
 
-  bool _plausibleShape(List<Vec2> q, int w, int h) {
-    if (polygonArea(q) < _minAreaFraction * w * h) return false;
+  bool _plausibleShape(List<Vec2> q, int w, int h, double minArea) {
+    if (polygonArea(q) < minArea) return false;
     for (final p in q) {
       // A corner outside the frame was extrapolated, not seen.
       if (p.x < -0.5 || p.y < -0.5 || p.x > w - 0.5 || p.y > h - 0.5) {

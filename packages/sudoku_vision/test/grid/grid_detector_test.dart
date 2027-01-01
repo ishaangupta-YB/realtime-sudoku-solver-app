@@ -101,6 +101,26 @@ void main() {
       }
     });
 
+    test('a grid that is small in a large frame', () {
+      // 220 px of 1280: hairlines vanish when the frame is shrunk.
+      const q = [
+        Point2(480.5, 300.2),
+        Point2(700.1, 296.4),
+        Point2(704.9, 515.8),
+        Point2(483.2, 520.6),
+      ];
+      final frame = renderGrid(
+        q: q,
+        width: 1280,
+        height: 960,
+        filled: sampleGivens,
+        noise: 3,
+      );
+      final found = detector.detect(frame);
+      expect(found, isNotNull);
+      expect(cornerError(found!.corners, q), lessThan(0.01));
+    });
+
     test('row stride padding is ignored', () {
       final plain = detector.detect(renderGrid(q: _perspective))!;
       final padded = detector.detect(
