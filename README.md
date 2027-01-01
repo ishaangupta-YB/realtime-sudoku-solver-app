@@ -20,7 +20,7 @@ on photos from `fixtures/`.
 ```text
 camera / video / image -> grey frame -> grid detector (OpenCV)
   -> 81 cells -> digit recognizer (small CNN, OpenCV DNN)
-  -> vote over several frames -> solver -> verifySolution -> overlay
+  -> agree over two or more frames -> solver -> verifySolution -> overlay
 ```
 
 - Everything after the frame source runs in a background isolate; a frame
@@ -219,6 +219,11 @@ iOS simulator (iPhone 17, iOS 27.0, on the same Mac VM), debug build: 38 of
 A simulator runs on the Mac's processor, so these are not iPhone numbers.
 See [docs/handoff/4.md](docs/handoff/4.md).
 
+Since then the scanner was made faster and steadier for a hand-held phone. With
+simulated hand movement over the 40 photos in 11 scenes, 429 of 438 runs are
+solved, 0 wrong, most of them on the second frame. See
+[docs/handoff/5.md](docs/handoff/5.md).
+
 ## What was and was not tested
 
 Tested:
@@ -242,18 +247,18 @@ Tested:
 
 Not tested:
 
-- **A real camera, on any platform.** The build machine has none. The
-  camera path is covered only by tests with a fake camera platform, so
-  permission prompts, autofocus, motion blur, rolling shutter and real
-  lighting are unverified.
+- **Real cameras, by measurement.** The live camera was tried by hand on an
+  iPhone 13 and solves printed puzzles; no accuracy or timing was measured
+  there. On Android and macOS no puzzle has been solved from a real camera.
 - **A physical Android phone.** The app was run only on an x86_64
   emulator (launch, camera permission, virtual camera pointed at a
   puzzle, samples, background and resume; see handoff 3C). The arm64 APK
   was built and inspected, never started, and there are no phone frame
   rate or latency numbers. Front camera, the system file picker and
   rotation with a real accelerometer are unverified.
-- **A physical iPhone.** Signing, installing, the camera, the front camera,
-  rotation and the photo picker are unverified there.
+- **More of a physical iPhone.** Signing, installing, the sample video and the
+  back camera work on an iPhone 13 (iOS 27.2). The front camera, rotation and
+  the photo picker are unverified there.
 - macOS on Intel, Developer ID signing, notarization, the hardened
   runtime with a real team, and Gatekeeper on a downloaded copy.
 - Puzzles other than the 40 photos and the generated sample: handwritten

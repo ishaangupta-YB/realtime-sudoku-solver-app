@@ -64,3 +64,11 @@ Tick an item only when it is merged-ready with tests passing.
 - [x] Simulator run over the samples and all fixtures
 - [x] iPhone release build in CI (unsigned)
 - [ ] Run on a physical iPhone with the live camera
+
+## Phase 5: hand-held speed and alignment (`app/lib/pipeline/`, `app/lib/ui/solution_overlay.dart`, `packages/sudoku_vision/lib/src/grid/`)
+
+- [x] Benchmark with a simulated hand-held camera
+- [x] Detector finds small and steep grids and cannot hang
+- [x] Grid followed between frames, overlay predicted to the frame on screen
+- [x] Accepted after two clear looks
+- [ ] Speed and alignment measured on a physical iPhone
