@@ -4,16 +4,31 @@ Show a printed sudoku to the camera and the solution is drawn into the
 empty cells of the live picture, in the perspective of the page. One
 Flutter codebase for Android, iPhone and macOS.
 
-| Solved, live video | Solved, still image (dark) |
-| --- | --- |
-| ![Sample video solved](docs/screenshots/solved-video-light.png) | ![Sample image solved, dark theme](docs/screenshots/solved-image-dark.png) |
+| Newspaper page | Steep angle | Sudoku in dark mode | Sample video |
+| --- | --- | --- | --- |
+| ![A newspaper sudoku, solved](docs/screenshots/iphone-newspaper.png) | ![A page seen at a steep angle, solved](docs/screenshots/iphone-steep-angle.png) | ![Light digits on a dark page, solved](docs/screenshots/iphone-dark-page.png) | ![The bundled sample video, solved](docs/screenshots/iphone-sample-video.png) |
 
-| Looking for a grid | Grid found, not solvable | No camera |
+| Looking for a grid | Grid found, no solution | No camera |
 | --- | --- | --- |
-| ![Searching](docs/screenshots/searching-dark.png) | ![Cannot solve](docs/screenshots/cannot-solve-dark.png) | ![No camera](docs/screenshots/no-camera-light.png) |
+| ![A page with another puzzle on it](docs/screenshots/iphone-searching.png) | ![A sudoku with two 8s in one row](docs/screenshots/iphone-cannot-solve.png) | ![No camera found](docs/screenshots/iphone-no-camera.png) |
 
-All screenshots are of the macOS release build on the bundled samples and
-on photos from `fixtures/`.
+On macOS:
+
+![The bundled sample image, solved on macOS](docs/screenshots/macos-sample-image.png)
+
+The iPhone pictures are of the app in an iPhone 17 simulator, opening still
+pictures and the sample video; a simulator has no camera. The newspaper pages
+are photos from `fixtures/`: one was tilted by computer, and one was given a
+second 8 so that it has no solution. The dark page was drawn for the tests.
+
+- **Fast**: a clear page is solved on the second camera frame, in less than a
+  tenth of a second.
+- **Made for a moving hand**: the grid is followed from frame to frame, and the
+  digits are drawn where the page is now, not where it was.
+- **Any view**: from far away, at 45 degrees, turned, in shadow, on paper or on
+  a screen in light or dark mode.
+- **Never a guess**: only a verified, unique solution is shown.
+- **Private**: everything runs on the device; no picture leaves it.
 
 ## How it works
 
@@ -25,11 +40,14 @@ camera / video / image -> grey frame -> grid detector (OpenCV)
 
 - Everything after the frame source runs in a background isolate; a frame
   that arrives while one is being analysed is dropped, not queued.
-- A puzzle is accepted only when several looks agree on the printed
+- Once found, the grid is followed by optical flow on its 100 line crossings,
+  so motion blur or a hand over the page does not lose it.
+- A puzzle is accepted only when at least two looks agree on the printed
   digits, it has exactly one solution, and `verifySolution` passes.
   Otherwise nothing is drawn.
 - The overlay draws only the cells that are blank in the print, in blue,
-  through the homography of the detected grid.
+  through the homography of the detected grid, predicted to the frame that is
+  on screen.
 
 More in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md); the history is in
 [docs/handoff/](docs/handoff/).
@@ -55,9 +73,9 @@ More in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md); the history is in
 
 ## Install
 
-Tagged versions have a macOS zip and an Android APK attached under
-[Releases](../../releases); every pull request has the same two files as
-workflow artifacts (Actions > Release builds).
+No version has been released yet. Every pull request and every push to `main`
+has a macOS zip and an Android APK as workflow artifacts (Actions > Release
+builds); tagged versions will have them under [Releases](../../releases).
 
 - **macOS** (Apple silicon, macOS 12+): unzip, move `Sudoku AR.app` to
   Applications. Builds from CI are signed ad hoc, not notarized, so
@@ -183,20 +201,34 @@ notarization acceptance of it were not tested.
 
 ## Measured results
 
-Full detail: [docs/handoff/3A.md](docs/handoff/3A.md) (accuracy, macOS
-latency) and [docs/handoff/3C.md](docs/handoff/3C.md) (Android emulator).
+Full detail: [docs/handoff/5.md](docs/handoff/5.md) (hand-held speed and
+alignment), [3A.md](docs/handoff/3A.md) (accuracy) and
+[3C.md](docs/handoff/3C.md) (Android emulator).
 
-Apple M4 Pro virtual machine, macOS, profile build, bundled sample video
-(1280 x 720, 30 fps), 10 s:
+**Hand-held.** 40 labelled photos (`fixtures/images/`), never used for
+training, filmed by a simulated shaky phone camera in 11 scenes. Run with
+`cd app && HANDHELD_EVERY=1 flutter test benchmark/handheld_benchmark.dart`:
 
-| | |
-| --- | --- |
-| Frames processed | 29.5 per second, 3 dropped |
-| Latency, frame received to result ready to draw | p50 16.7 ms, p95 20.7 ms, max 25.5 ms |
-| Sample video | 343 of 348 results solved, 0 wrong (the 5 are the looks before the first solution) |
+| Scene | Solved | Typical time to solve | Typical distance of digits from their place |
+| --- | --- | --- | --- |
+| Steady hand | 39 of 40 | 2 frames (0.07 s) | 0.03 of a cell |
+| Trembling hand | 40 of 40 | 2 frames | 0.09 |
+| Moving hand | 40 of 40 | 2 frames | 0.07 |
+| Tilted 30 degrees | 39 of 40 | 2 frames | 0.04 |
+| Tilted 45 degrees | 37 of 38 | 2 frames | 0.05 |
+| Turned 35 degrees | 40 of 40 | 2 frames | 0.04 |
+| Far away | 39 of 40 | 2 frames | 0.04 |
+| Very far away | 39 of 40 | 2 frames | 0.04 |
+| Dim light | 36 of 40 | 2 frames | 0.06 |
+| Shadow | 40 of 40 | 2 frames | 0.04 |
+| Camera swinging in | 40 of 40 | 2 frames | 0.04 |
 
-40 labelled photos (`fixtures/images/`), never used for training, run with
-`cd app && flutter test benchmark/fixtures_benchmark.dart`:
+429 of 438 in all, 0 wrong digits. 20 sudokus drawn as on a screen, five styles
+with pale lines or in dark mode, in the same scenes: 220 of 220, 0 wrong.
+"Typical" is the median; for a moment, in fast movement, digits can be about
+half a cell off.
+
+**Still photos**, the same 40, `flutter test benchmark/fixtures_benchmark.dart`:
 
 | | |
 | --- | --- |
@@ -206,43 +238,50 @@ Apple M4 Pro virtual machine, macOS, profile build, bundled sample video
 | Shown wrong | 0 |
 | Not solved (nothing shown) | 2 |
 
-Zero wrong on these photos is a measurement, not a guarantee: a digit
-misread the same way in most frames with high confidence, leaving a
-different uniquely solvable puzzle, would be shown.
+**The running app**, playing the sample video (1280 x 720, 30 fps) for 10 s on
+an Apple M5 Pro Mac:
 
-Android, x86_64 emulator (Android 15, KVM, software graphics), debug
-build: the app runs and solves, 34 of 40 photos solved, 0 wrong; sample
-video latency p50 289 ms. These are emulator numbers, not phone numbers.
+| | macOS, profile build | iPhone 17 simulator, debug build |
+| --- | --- | --- |
+| Frames processed | 29.9 per second, 0 dropped | 29.8 per second, 1 dropped |
+| Latency, frame received to result ready to draw | p50 6.4 ms, p95 14.3 ms, max 20.9 ms | p50 7.1 ms, p95 21.1 ms, max 33.0 ms |
+| Results solved | 354 of 355, 0 wrong | 340 of 341, 0 wrong |
+| Sample image, first look to solution | 0.11 s | 0.10 s |
+| Fixture photos | 38 of 40, 0 wrong | 38 of 40, 0 wrong |
 
-iOS simulator (iPhone 17, iOS 27.0, on the same Mac VM), debug build: 38 of
-40 photos solved, 0 wrong; sample video latency p50 21.9 ms, p95 40.9 ms.
 A simulator runs on the Mac's processor, so these are not iPhone numbers.
-See [docs/handoff/4.md](docs/handoff/4.md).
 
-Since then the scanner was made faster and steadier for a hand-held phone. With
-simulated hand movement over the 40 photos in 11 scenes, 429 of 438 runs are
-solved, 0 wrong, most of them on the second frame. See
-[docs/handoff/5.md](docs/handoff/5.md).
+Zero wrong is a measurement, not a guarantee: a digit misread the same way in
+every look with high confidence, leaving a different uniquely solvable puzzle,
+would be shown.
+
+Android, x86_64 emulator (Android 15, KVM, software graphics), debug build,
+before the scanner was made faster: 34 of 40 photos solved, 0 wrong; sample
+video latency p50 289 ms. These are emulator numbers, not phone numbers.
 
 ## What was and was not tested
 
 Tested:
 
 - Unit and widget tests (`flutter test` in `app/`, `packages/`), in CI on
-  every pull request: solver, detector, recognizer, voting, the 40
-  fixture photos and both samples through the whole pipeline, the
-  overlay's pixels, the UI states with a fake camera.
+  every pull request: solver, detector, recognizer, voting, following the
+  grid, the 40 fixture photos and both samples through the whole pipeline, a
+  sample of the hand-held scenes, the overlay's pixels, the UI states with a
+  fake camera.
 - The macOS **release** build, started from Finder outside `flutter run`
   on an Apple-silicon VM: sample video, sample image, own image files (a
   solvable photo, an unsolvable one, a broken file), switching sources,
   light and dark, resizing down to the minimum window, the no-camera
-  state. The screenshots above are from that run.
+  state. That was before the scanner was made faster; since then the profile
+  build has run both samples and the 40 photos.
 - The Android arm64 **release** APK builds, and its manifest was
   inspected: package `com.ishaangupta.sudoku_ar`, label Sudoku AR, min
   SDK 24, `CAMERA` permission, camera hardware not required, native
   libraries for `arm64-v8a` only, the model and samples inside.
-- The app in an iOS simulator: both samples and the 40 fixture photos. The
-  unsigned iPhone **release** build compiles.
+- The app in an iOS simulator: both samples, the 40 fixture photos and the
+  photo picker.
+- The signed iPhone **release** build on an iPhone 13 (iOS 27.2), by hand: the
+  sample video and printed puzzles with the live back camera.
 - The release builds in GitHub Actions.
 
 Not tested:
@@ -256,13 +295,12 @@ Not tested:
   was built and inspected, never started, and there are no phone frame
   rate or latency numbers. Front camera, the system file picker and
   rotation with a real accelerometer are unverified.
-- **More of a physical iPhone.** Signing, installing, the sample video and the
-  back camera work on an iPhone 13 (iOS 27.2). The front camera, rotation and
-  the photo picker are unverified there.
+- **More of a physical iPhone.** The front camera, rotation and the photo
+  picker are unverified there.
 - macOS on Intel, Developer ID signing, notarization, the hardened
   runtime with a real team, and Gatekeeper on a downloaded copy.
-- Puzzles other than the 40 photos and the generated sample: handwritten
-  digits, screens, curved pages.
+- Handwritten digits and curved pages. Sudokus on a screen were only drawn for
+  the tests, not filmed from a real one, which can flicker or show moire.
 
 ## Repository layout
 
@@ -282,8 +320,10 @@ Not tested:
   Baptiste Wicht, released under
   [CC-BY-4.0](https://creativecommons.org/licenses/by/4.0/). Changes made
   to them (re-measured corners, one rotation) are listed in
-  [fixtures/README.md](fixtures/README.md). They are used for tests only
-  and are not shipped in the app.
+  [fixtures/README.md](fixtures/README.md). They are used for tests and
+  in the screenshots `iphone-newspaper`, `iphone-steep-angle` (tilted),
+  `iphone-searching` (cropped) and `iphone-cannot-solve` (one digit added) in
+  `docs/screenshots/`, and are not shipped in the app.
 - **Bundled samples** (`app/assets/samples/`) and the **app icon** are
   generated by `app/tool/make_sample_assets.py` and
   `app/tool/make_icons.py`; they contain no third-party material.
