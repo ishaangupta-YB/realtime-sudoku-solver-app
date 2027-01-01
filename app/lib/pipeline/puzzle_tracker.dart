@@ -25,6 +25,8 @@ class ScanSnapshot {
     this.givens,
     this.solution,
     this.looks = 0,
+    this.timeMicros = 0,
+    this.velocity,
   });
 
   const ScanSnapshot.searching() : this(phase: ScanPhase.searching);
@@ -34,6 +36,30 @@ class ScanSnapshot {
   /// Where the grid is in frame pixels, first the puzzle's top-left corner,
   /// then clockwise. Null when no grid is in view.
   final List<Point2>? corners;
+
+  /// When the frame was taken that [corners] were found in.
+  final int timeMicros;
+
+  /// How each of [corners] is moving, in pixels per second. Null when it is
+  /// not known to move.
+  final List<Point2>? velocity;
+
+  /// The furthest ahead a position is predicted. Later than this the hand
+  /// may have turned round.
+  static const int _maxPredictMicros = 80000;
+
+  /// Where the grid is in the frame taken at [time]: the analysis of a frame
+  /// is ready only when a later one is already on screen.
+  List<Point2>? cornersAt(int time) {
+    final c = corners, v = velocity;
+    final ahead = time - timeMicros;
+    if (c == null || v == null || ahead <= 0) return c;
+    final dt = math.min(ahead, _maxPredictMicros) / 1e6;
+    return [
+      for (var i = 0; i < 4; i++)
+        Point2(c[i].x + v[i].x * dt, c[i].y + v[i].y * dt),
+    ];
+  }
 
   /// The printed digits, 0 where the cell is blank. Set only when [phase]
   /// is [ScanPhase.solved].
@@ -62,13 +88,16 @@ class ScanSnapshot {
 class TrackerConfig {
   const TrackerConfig({
     this.window = 12,
+    this.clearLooks = 2,
     this.minLooks = 6,
     this.stableShare = 0.75,
+    this.fadedShare = 0.4,
     this.minConfidence = 0.9,
     this.maxUnsureCells = 6,
     this.minGivens = 17,
     this.maxLookAgeMicros = 2000000,
     this.holdMicros = 300000,
+    this.unreadHoldMicros = 1000000,
     this.forgetMicros = 3000000,
     this.maxConflicts = 6,
     this.conflictFramesToUnlock = 3,
@@ -80,11 +109,20 @@ class TrackerConfig {
   /// Looks kept for voting.
   final int window;
 
-  /// Looks needed before a puzzle can be accepted.
+  /// Looks in a row that are enough when they leave no doubt: every one
+  /// reads the same in all 81 cells and is sure of every digit.
+  final int clearLooks;
+
+  /// Looks needed before a puzzle can be accepted when they differ, or are
+  /// not sure, somewhere.
   final int minLooks;
 
   /// Share of the looks one value needs for a cell to count as read.
   final double stableShare;
+
+  /// Share of the looks that is enough for a digit when all others saw an
+  /// empty cell, not another digit.
+  final double fadedShare;
 
   /// Mean confidence the looks that agree on a digit need for the cell to
   /// count as read.
@@ -99,6 +137,10 @@ class TrackerConfig {
 
   /// How long the overlay stays where it was when frames are missed.
   final int holdMicros;
+
+  /// How long it stays on a grid that is followed but, blurred or covered,
+  /// cannot be read.
+  final int unreadHoldMicros;
 
   /// How long an accepted puzzle is remembered while out of view.
   final int forgetMicros;
@@ -123,10 +165,14 @@ class TrackerConfig {
 }
 
 class _Look {
-  _Look(this.digits, this.confidences, this.time);
+  _Look(this.digits, this.confidences, this.time, {required this.upright});
   final Uint8List digits;
   final Float32List confidences;
   final int time;
+
+  /// Whether the recognizer agrees with the order of the cells. If not, the
+  /// digits may be right and the page still be numbered from a wrong corner.
+  final bool upright;
 }
 
 class _Accepted {
@@ -136,13 +182,21 @@ class _Accepted {
   final Uint8List solution;
   final Set<int> open;
 
-  /// This puzzle with the cells [later] sees printed counted as givens.
+  /// This puzzle with the cells [later] sees printed counted as givens, and
+  /// those that only now turn out to be blank no longer held back.
   _Accepted withGivensOf(_Accepted later) {
     final merged = Uint8List.fromList(givens);
+    final stillOpen = <int>{};
     for (var i = 0; i < 81; i++) {
       if (merged[i] == 0 && later.givens[i] != 0) merged[i] = solution[i];
+      if (!open.contains(i)) continue;
+      if (later.open.contains(i)) {
+        stillOpen.add(i);
+      } else if (later.givens[i] == 0) {
+        merged[i] = 0;
+      }
     }
-    return _Accepted(puzzle, merged, solution, open);
+    return _Accepted(puzzle, merged, solution, stillOpen);
   }
 
   /// This puzzle with [cells], which now show something, never drawn over.
@@ -182,6 +236,8 @@ class PuzzleTracker {
   /// read there. Null if the vote could not tell.
   Set<int>? _printed;
   List<Point2>? _pose;
+  List<Point2>? _speed;
+  List<Point2>? _velocity;
   int _poseTime = 0;
   int _lastSupport = 0;
   int _turnWanted = 0;
@@ -202,6 +258,8 @@ class PuzzleTracker {
     _looks.clear();
     _accepted = null;
     _pose = null;
+    _speed = null;
+    _velocity = null;
     _lastSupport = 0;
     _turnRun = 0;
     _uprightRun = 0;
@@ -251,6 +309,31 @@ class PuzzleTracker {
       _sinceOrientationCheck < config.orientationCheckEvery - 1 &&
       _conflictRun == 0;
 
+  /// Whether a puzzle has been accepted and not given up since.
+  bool get hasSolution => _accepted != null;
+
+  /// Whether the accepted puzzle has been confirmed often and lately enough
+  /// that the next frame need not be read.
+  bool settled(int timeMicros) {
+    final accepted = _accepted;
+    return accepted != null &&
+        accepted.open.isEmpty &&
+        _conflictRun == 0 &&
+        _looks.length >= config.minLooks &&
+        timeMicros - _lastSupport <= _followMicros;
+  }
+
+  /// Moves the overlay to freshly detected [corners] without a reading. Only
+  /// while [settled].
+  ScanSnapshot track(List<Point2> corners, int timeMicros) {
+    final turns = turnsFor(corners, timeMicros);
+    return _solved(
+      _smooth([
+        for (var i = 0; i < 4; i++) corners[(i + turns) & 3],
+      ], timeMicros),
+    );
+  }
+
   /// Two frames further apart than this are not the grid being followed.
   static const int _followMicros = 150000;
 
@@ -278,7 +361,14 @@ class PuzzleTracker {
     }
     reading = _upright(reading, timeMicros);
     _lookCounter++;
-    _looks.add(_Look(reading.digits, reading.confidences, timeMicros));
+    _looks.add(
+      _Look(
+        reading.digits,
+        reading.confidences,
+        timeMicros,
+        upright: reading.quarterTurns == 0,
+      ),
+    );
     if (_looks.length > config.window) _looks.removeAt(0);
     final corners = _smooth(reading.corners, timeMicros);
 
@@ -302,9 +392,15 @@ class PuzzleTracker {
       }
     }
 
-    if (_looks.length >= config.minLooks &&
-        (current == null || _looks.length >= config.window)) {
-      final fresh = _attempt();
+    final enough = _looks.length >= config.minLooks;
+    if (current == null
+        ? enough || _clear()
+        : _looks.length >= config.window ||
+              (enough && current.open.isNotEmpty)) {
+      final fresh = current == null && _clear()
+          ? _attempt(_looks.sublist(_looks.length - config.clearLooks)) ??
+                (enough ? _attempt(_looks) : null)
+          : _attempt(_looks);
       if (fresh != null) {
         if (current == null || !_same(fresh.solution, current.solution)) {
           _accepted = current = fresh;
@@ -325,7 +421,7 @@ class PuzzleTracker {
       if (_lastSupport == timeMicros) return _solved(corners);
       // Not enough of this frame could be read to tell: keep the overlay
       // on the grid for a moment.
-      if (timeMicros - _lastSupport <= config.holdMicros) {
+      if (timeMicros - _lastSupport <= config.unreadHoldMicros) {
         return _solved(corners);
       }
     }
@@ -333,6 +429,8 @@ class PuzzleTracker {
       phase: ScanPhase.reading,
       corners: corners,
       looks: _looks.length,
+      timeMicros: _poseTime,
+      velocity: _velocity,
     );
   }
 
@@ -375,6 +473,8 @@ class PuzzleTracker {
       corners: corners,
       givens: a.givens,
       solution: a.solution,
+      timeMicros: _poseTime,
+      velocity: _velocity,
     );
   }
 
@@ -383,6 +483,7 @@ class PuzzleTracker {
   List<Point2> _smooth(List<Point2> corners, int timeMicros) {
     final previous = _pose;
     var out = corners;
+    List<Point2>? speed, velocity;
     if (previous != null && timeMicros - _poseTime <= _followMicros) {
       final side = math.sqrt(
         math.pow(corners[1].x - corners[0].x, 2) +
@@ -411,10 +512,51 @@ class PuzzleTracker {
             ),
         ];
       }
+      final dt = (timeMicros - _poseTime) / 1e6;
+      if (t > 0 && dt > 0) {
+        speed = [
+          for (var i = 0; i < 4; i++)
+            Point2(
+              t * (out[i].x - previous[i].x) / dt,
+              t * (out[i].y - previous[i].y) / dt,
+            ),
+        ];
+        // A hand speeds up and slows down all the time. Half of the last
+        // change is what predicted the next frame best with hand-held
+        // movement and detector noise; all of it amplifies the noise.
+        final last = _speed ?? speed;
+        velocity = [
+          for (var i = 0; i < 4; i++)
+            Point2(
+              speed[i].x + 0.5 * (speed[i].x - last[i].x),
+              speed[i].y + 0.5 * (speed[i].y - last[i].y),
+            ),
+        ];
+      }
     }
+    _speed = speed;
+    _velocity = velocity;
     _pose = out;
     _poseTime = timeMicros;
     return out;
+  }
+
+  /// Whether the last few looks leave no doubt about any cell. What came
+  /// before, while the camera was still moving in, does not matter then.
+  bool _clear() {
+    if (_looks.length < config.clearLooks) return false;
+    final first = _looks.last;
+    for (final look in _looks.skip(_looks.length - config.clearLooks)) {
+      if (!look.upright) return false;
+      for (var cell = 0; cell < 81; cell++) {
+        final digit = look.digits[cell];
+        if (digit != first.digits[cell]) return false;
+        if (digit != 0 && look.confidences[cell] < config.minConfidence) {
+          return false;
+        }
+      }
+    }
+    return true;
   }
 
   _Evidence _compare(_Accepted a, FrameReading r) {
@@ -444,9 +586,9 @@ class PuzzleTracker {
   /// the true digit may be none of the values seen. If the cells that were
   /// read are right, a unique solution of that puzzle is the solution of
   /// the printed one.
-  _Accepted? _attempt() {
+  _Accepted? _attempt(List<_Look> looks) {
     _printed = null;
-    final n = _looks.length;
+    final n = looks.length;
     final puzzle = Uint8List(81);
     final givens = Uint8List(81);
     final unsure = <int>{};
@@ -457,7 +599,7 @@ class PuzzleTracker {
     for (var cell = 0; cell < 81; cell++) {
       counts.fillRange(0, 10, 0);
       sure.fillRange(0, 10, 0);
-      for (final look in _looks) {
+      for (final look in looks) {
         final v = look.digits[cell];
         counts[v]++;
         sure[v] += look.confidences[cell];
@@ -467,7 +609,23 @@ class PuzzleTracker {
         if (counts[v] > counts[best]) best = v;
       }
       if (n - counts[0] >= config.stableShare * n) occupied.add(cell);
-      final agreed = counts[best] >= config.stableShare * n;
+      // A digit is missed more easily than one is seen where there is none:
+      // blur or a shadow wipes it out of some looks, and the rest still
+      // agree on it.
+      if (best == 0 && counts[0] < n) {
+        var seen = 0;
+        for (var v = 1; v < 10; v++) {
+          if (counts[v] == n - counts[0]) seen = v;
+        }
+        if (seen != 0 && counts[seen] >= config.fadedShare * n) {
+          best = seen;
+        }
+      }
+      final agreed =
+          counts[best] >= config.stableShare * n ||
+          best != 0 &&
+              counts[best] + counts[0] == n &&
+              counts[best] >= config.fadedShare * n;
       if (agreed && best == 0) continue;
       if (agreed && sure[best] >= config.minConfidence * counts[best]) {
         puzzle[cell] = best;

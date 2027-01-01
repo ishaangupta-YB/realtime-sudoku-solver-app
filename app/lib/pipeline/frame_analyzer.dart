@@ -63,6 +63,52 @@ class FrameReading {
   }
 }
 
+/// A copy of [frame] for OpenCV. Writing into the matrix is many times faster
+/// than `Mat.fromList`, which converts value by value.
+cv.Mat matOf(GrayFrame frame) {
+  final w = frame.width, h = frame.height;
+  final mat = cv.Mat.zeros(h, w, cv.MatType.CV_8UC1);
+  final pixels = mat.data;
+  if (frame.rowStride == w) {
+    pixels.setRange(0, w * h, frame.luma);
+  } else {
+    for (var y = 0; y < h; y++) {
+      pixels.setRange(y * w, (y + 1) * w, frame.luma, y * frame.rowStride);
+    }
+  }
+  return mat;
+}
+
+/// Whether the lines and digits of a [warped] grid are lighter than its
+/// background. Ink covers the smaller part of every cell, so it pulls the
+/// mean away from the median to its own side. Judged cell by cell, a shadow
+/// across the page makes no difference.
+bool inkIsLighter(Uint8List warped) {
+  const cell = warpedSize ~/ 9;
+  final histogram = Int32List(256);
+  var balance = 0.0;
+  for (var row = 0; row < 9; row++) {
+    for (var col = 0; col < 9; col++) {
+      histogram.fillRange(0, 256, 0);
+      var n = 0, sum = 0;
+      for (var y = row * cell; y < (row + 1) * cell; y += 2) {
+        for (var x = col * cell; x < (col + 1) * cell; x += 2) {
+          final v = warped[y * warpedSize + x];
+          histogram[v]++;
+          sum += v;
+          n++;
+        }
+      }
+      var median = 0;
+      for (var seen = histogram[0]; 2 * seen < n; seen += histogram[median]) {
+        median++;
+      }
+      balance += sum / n - median;
+    }
+  }
+  return balance > 0;
+}
+
 /// Largest shift of a corner between two looks at the same grid, as a
 /// fraction of the grid side. About 1.6 px in the rectified image; the
 /// recognizer is trained for corner errors three times larger.
@@ -112,6 +158,58 @@ class FrameAnalyzer {
   }
 
   GridDetection? detect(GrayFrame frame) => _detector.detect(frame);
+
+  static const int _cropLimit = 480;
+
+  /// Looks for the grid only around [expected], where it should be by now.
+  /// Much less to search than the whole frame, and seen at full resolution
+  /// when the grid is small.
+  ///
+  /// With [anywhere], the whole frame is searched when it is not there.
+  GridDetection? detectNear(
+    GrayFrame frame,
+    List<Point2> expected, {
+    bool anywhere = false,
+  }) {
+    var x0 = double.infinity, y0 = double.infinity;
+    var x1 = double.negativeInfinity, y1 = double.negativeInfinity;
+    for (final p in expected) {
+      x0 = math.min(x0, p.x);
+      y0 = math.min(y0, p.y);
+      x1 = math.max(x1, p.x);
+      y1 = math.max(y1, p.y);
+    }
+    final margin = 0.12 * math.max(x1 - x0, y1 - y0);
+    final left = (x0 - margin).floor().clamp(0, frame.width);
+    final top = (y0 - margin).floor().clamp(0, frame.height);
+    final right = (x1 + margin).ceil().clamp(0, frame.width);
+    final bottom = (y1 + margin).ceil().clamp(0, frame.height);
+    if (right - left < 32 || bottom - top < 32) {
+      return anywhere ? _detector.detect(frame) : null;
+    }
+    // A grid this large is found in the shrunk frame just as surely, with
+    // fewer pixels to look at.
+    if (math.max(right - left, bottom - top) > _cropLimit) {
+      return _detector.detect(frame);
+    }
+    final found = _detector.detect(
+      GrayFrame(
+        luma: Uint8List.sublistView(frame.luma, top * frame.rowStride + left),
+        width: right - left,
+        height: bottom - top,
+        rowStride: frame.rowStride,
+      ),
+    );
+    if (found == null) return anywhere ? _detector.detect(frame) : null;
+    return GridDetection(
+      corners: [for (final p in found.corners) Point2(p.x + left, p.y + top)],
+      warped: found.warped,
+    );
+  }
+
+  /// A detection made from [corners] known by other means.
+  GridDetection rectify(GrayFrame frame, List<Point2> corners) =>
+      GridDetection(corners: corners, warped: _warp(frame, corners));
 
   /// Reads the cells of an already detected grid.
   FrameReading read(
@@ -178,18 +276,8 @@ class FrameAnalyzer {
 
   /// Same mapping as the detector: corners to the edges of the output.
   Uint8List _warp(GrayFrame frame, List<Point2> corners) {
-    final w = frame.width, h = frame.height;
-    final Uint8List packed;
-    if (frame.rowStride == w) {
-      packed = frame.luma;
-    } else {
-      packed = Uint8List(w * h);
-      for (var y = 0; y < h; y++) {
-        packed.setRange(y * w, (y + 1) * w, frame.luma, y * frame.rowStride);
-      }
-    }
     const extent = warpedSize + 0.0;
-    final src = cv.Mat.fromList(h, w, cv.MatType.CV_8UC1, packed);
+    final src = matOf(frame);
     final from = cv.VecPoint2f.fromList([
       for (final p in corners) cv.Point2f(p.x, p.y),
     ]);

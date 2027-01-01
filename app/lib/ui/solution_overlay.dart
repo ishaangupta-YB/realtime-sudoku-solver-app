@@ -56,9 +56,13 @@ Offset cellCentre(Matrix4 gridToFrame, int cell) {
 /// Draws the verified solution on the grid. Laid out at the frame size, so
 /// frame pixels are its own coordinates.
 class SolutionOverlay extends StatefulWidget {
-  const SolutionOverlay({super.key, required this.snapshot});
+  const SolutionOverlay({super.key, required this.snapshot, this.frameTime});
 
   final ValueListenable<ScanSnapshot> snapshot;
+
+  /// When the frame on screen was taken, to draw the grid where it is in
+  /// that one. Null to draw it where it was last seen.
+  final ValueListenable<int>? frameTime;
 
   @override
   State<SolutionOverlay> createState() => _SolutionOverlayState();
@@ -113,6 +117,7 @@ class _SolutionOverlayState extends State<SolutionOverlay>
           key: const ValueKey('solution-overlay'),
           painter: SolutionPainter(
             snapshot: widget.snapshot,
+            frameTime: widget.frameTime,
             reveal: _reveal,
             digitColor: ScanColors.digit,
             frameColor: ScanColors.reading,
@@ -132,9 +137,11 @@ class SolutionPainter extends CustomPainter {
     required this.digitColor,
     required this.frameColor,
     this.solvedColor = ScanColors.solved,
-  }) : super(repaint: Listenable.merge([snapshot, reveal]));
+    this.frameTime,
+  }) : super(repaint: Listenable.merge([snapshot, reveal, frameTime]));
 
   final ValueListenable<ScanSnapshot> snapshot;
+  final ValueListenable<int>? frameTime;
   final Animation<double> reveal;
 
   /// The solved digits.
@@ -207,7 +214,8 @@ class SolutionPainter extends CustomPainter {
   @override
   void paint(Canvas canvas, Size size) {
     final s = snapshot.value;
-    final corners = s.corners;
+    final time = frameTime?.value;
+    final corners = time == null ? s.corners : s.cornersAt(time);
     if (corners == null) return;
     final matrix = gridToFrame(corners);
     if (matrix == null) return;
@@ -284,6 +292,7 @@ class SolutionPainter extends CustomPainter {
   @override
   bool shouldRepaint(SolutionPainter old) =>
       old.snapshot != snapshot ||
+      old.frameTime != frameTime ||
       old.reveal != reveal ||
       old.digitColor != digitColor ||
       old.frameColor != frameColor ||
@@ -430,7 +439,10 @@ class ScannerOverlay extends StatelessWidget {
       fit: StackFit.expand,
       children: [
         Viewfinder(snapshot: pipeline.snapshot),
-        SolutionOverlay(snapshot: pipeline.snapshot),
+        SolutionOverlay(
+          snapshot: pipeline.snapshot,
+          frameTime: pipeline.frameTime,
+        ),
       ],
     );
   }

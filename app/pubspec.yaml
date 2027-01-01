@@ -42,8 +42,12 @@ hooks:
       # asynchronous track loading handles only the error case.
       ios:
         deployment_target: "14.0"
+        # Xcode 27.3 refuses to build a project for iOS 14; the compiler does
+        # not.
+        generator: Ninja
       include_modules:
         - imgproc
         - imgcodecs
         - dnn
+        - video
         - videoio

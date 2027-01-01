@@ -53,16 +53,140 @@ void main() {
   final a = _cells(_puzzleA);
   final b = _cells(_puzzleB);
 
-  test('shows nothing until enough looks agree', () {
+  test('two looks without any doubt are enough, one is not', () {
+    final t = PuzzleTracker();
+    final first = t.update(_reading(a), 0);
+    expect(first.phase, ScanPhase.reading);
+    expect(first.displayedDigits, everyElement(0));
+    expect(t.solveCalls, 0);
+    _expectShowsSolutionOf(t.update(_reading(a), _frame), a);
+  });
+
+  test('looks with a doubt in them need the full vote', () {
     final t = PuzzleTracker();
     for (var i = 0; i < 5; i++) {
-      final s = t.update(_reading(a), i * _frame);
-      expect(s.phase, ScanPhase.reading);
-      expect(s.solution, isNull);
+      // One digit is not read surely, a different one every time.
+      final cell = [0, 1, 4, 9, 12][i];
+      final s = t.update(_reading(a, unsure: {cell: 0.7}), i * _frame);
+      expect(s.phase, ScanPhase.reading, reason: 'look $i');
       expect(s.displayedDigits, everyElement(0));
     }
     expect(t.solveCalls, 0);
-    _expectShowsSolutionOf(t.update(_reading(a), 5 * _frame), a);
+    _expectShowsSolutionOf(
+      t.update(_reading(a, unsure: {14: 0.7}), 5 * _frame),
+      a,
+    );
+  });
+
+  test('blurred looks before two clear ones do not hold them up', () {
+    final t = PuzzleTracker();
+    for (var i = 0; i < 3; i++) {
+      t.update(_reading(a, misread: {0: 0, 1: 8, 4: 1}), i * _frame);
+    }
+    t.update(_reading(a), 3 * _frame);
+    _expectShowsSolutionOf(t.update(_reading(a), 4 * _frame), a);
+  });
+
+  test('clear looks do not count while the page may be numbered wrong', () {
+    final t = PuzzleTracker();
+    final first = _reading(a);
+    t.update(first, 0);
+    for (var i = 1; i < 3; i++) {
+      final s = t.update(
+        FrameReading(
+          corners: first.corners,
+          digits: first.digits,
+          confidences: first.confidences,
+          quarterTurns: 2,
+        ),
+        i * _frame,
+      );
+      expect(s.phase, ScanPhase.reading, reason: 'look $i');
+    }
+  });
+
+  test('a digit that some looks miss is still read', () {
+    final t = PuzzleTracker();
+    late ScanSnapshot s;
+    for (var i = 0; i < 6; i++) {
+      // Cell 0 is a printed 5 that every other look sees as empty.
+      s = t.update(
+        _reading(a, misread: i.isEven ? {0: 0} : const {}),
+        i * _frame,
+      );
+    }
+    _expectShowsSolutionOf(s, a);
+    expect(s.givens![0], 5);
+  });
+
+  test('a cell held back at first is filled once it is seen to be blank', () {
+    final t = PuzzleTracker();
+    final solution = solveSudoku(a).solution!;
+    late ScanSnapshot s;
+    for (var i = 0; i < 6; i++) {
+      // Cell 2 is blank; a shadow makes half of the looks see something.
+      s = t.update(
+        _reading(
+          a,
+          misread: {if (i.isEven) 2: 1 + i},
+          unsure: {2: 0.5, 0: 0.7},
+        ),
+        i * _frame,
+      );
+    }
+    expect(s.phase, ScanPhase.solved);
+    expect(s.displayedDigits[2], 0);
+    for (var i = 6; i < 24; i++) {
+      s = t.update(_reading(a), i * _frame);
+    }
+    expect(s.displayedDigits[2], solution[2]);
+  });
+
+  test('a moving grid is predicted into the next frame', () {
+    final t = PuzzleTracker();
+    late ScanSnapshot s;
+    for (var i = 0; i < 6; i++) {
+      s = t.update(
+        _reading(a, corners: _moved(12.0 * i, -6.0 * i)),
+        i * _frame,
+      );
+    }
+    final next = s.cornersAt(6 * _frame)!;
+    final truth = _moved(72, -36);
+    for (var k = 0; k < 4; k++) {
+      expect(next[k].x, closeTo(truth[k].x, 0.5));
+      expect(next[k].y, closeTo(truth[k].y, 0.5));
+    }
+    // Never for the past, and never far ahead.
+    expect(s.cornersAt(0)![0].x, s.corners![0].x);
+    expect(s.cornersAt(3000000)![0].x, lessThan(s.corners![0].x + 40));
+  });
+
+  test('a still grid is not predicted to move', () {
+    final t = PuzzleTracker();
+    late ScanSnapshot s;
+    for (var i = 0; i < 8; i++) {
+      s = t.update(
+        _reading(a, corners: _moved(i.isEven ? 0.3 : -0.3, 0)),
+        i * _frame,
+      );
+    }
+    expect(s.cornersAt(8 * _frame)![0].x, closeTo(s.corners![0].x, 0.2));
+  });
+
+  test('a settled puzzle is followed without reading it', () {
+    final t = PuzzleTracker();
+    for (var i = 0; i < 6; i++) {
+      expect(t.settled(i * _frame), isFalse);
+      t.update(_reading(a), i * _frame);
+    }
+    expect(t.settled(6 * _frame), isTrue);
+    // The detector may number the corners differently on any frame.
+    final c = _moved(10, 0);
+    final s = t.track([c[1], c[2], c[3], c[0]], 6 * _frame);
+    _expectShowsSolutionOf(s, a);
+    expect(s.corners![0].x, closeTo(c[0].x, 0.01));
+    expect(t.settled(40 * _frame), isFalse, reason: 'not confirmed lately');
   });
 
   test('a misread in single frames is outvoted', () {

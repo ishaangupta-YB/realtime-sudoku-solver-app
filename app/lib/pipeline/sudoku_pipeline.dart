@@ -64,6 +64,8 @@ class SudokuPipeline {
   );
   final ValueNotifier<String?> _error = ValueNotifier(null);
 
+  final ValueNotifier<int> _frameTime = ValueNotifier(0);
+
   late final Future<void> _ready;
   final ReceivePort _replies = ReceivePort();
   final Stopwatch _clock = Stopwatch()..start();
@@ -86,6 +88,11 @@ class SudokuPipeline {
   /// What to draw now.
   ValueListenable<ScanSnapshot> get snapshot => _snapshot;
   ValueListenable<PipelineStats> get stats => _stats;
+
+  /// When the newest frame came in, whether it was processed or dropped. It
+  /// is the one the preview shows, so the overlay is drawn for this time:
+  /// see [ScanSnapshot.cornersAt].
+  ValueListenable<int> get frameTime => _frameTime;
 
   /// Why the pipeline is not running, if it is not.
   ValueListenable<String?> get error => _error;
@@ -153,6 +160,8 @@ class SudokuPipeline {
   /// Hands [frame] to the worker, or drops it when the worker is busy or
   /// not running. Returns whether the frame was taken.
   bool submit(GrayFrame frame, {int? timeMicros}) {
+    final now = timeMicros ?? _clock.elapsedMicroseconds;
+    if (!_disposed) _frameTime.value = now;
     final worker = _worker;
     if (_disposed || worker == null || _inFlight != null) {
       _dropped++;
@@ -169,7 +178,7 @@ class SudokuPipeline {
         frame.width,
         frame.height,
         frame.rowStride,
-        timeMicros ?? _sentAt,
+        now,
       ),
     );
     return true;
@@ -249,6 +258,7 @@ class SudokuPipeline {
     _waiter?.complete(const ScanSnapshot.searching());
     _snapshot.dispose();
     _stats.dispose();
+    _frameTime.dispose();
     _error.dispose();
   }
 }
